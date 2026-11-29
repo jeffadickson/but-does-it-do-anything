@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Boost.Multiprecision — Fixed width, variable scratch | November 29, 2026</title><style>
+:root{color-scheme:light;--ink:#172b3c;--muted:#435969;--accent:#126b75;--paper:#fff;--line:#c7d8df;--wash:#eaf3f4;--code:#132a3b}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:var(--ink);font:17px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{background:#102e40;color:#fff;padding:clamp(2rem,7vw,5.5rem) max(1.2rem,calc((100vw - 1050px)/2));border-bottom:7px solid #31a3a5}header p{max-width:70ch;color:#e0eff2}h1{font-size:clamp(2.1rem,5vw,4rem);letter-spacing:-.045em;line-height:1.07;margin:.6rem 0}h2{font-size:clamp(1.4rem,3vw,2rem);letter-spacing:-.025em;line-height:1.25;border-bottom:1px solid var(--line);padding-bottom:.5rem}h3{line-height:1.3}main{max-width:1100px;margin:auto;background:white;padding:clamp(1rem,4vw,3rem);box-shadow:0 5px 30px #132a3b0c}section{margin:2.7rem 0;scroll-margin-top:1rem}a{color:#075c74;text-underline-offset:.2em}a:focus-visible{outline:3px solid #b14d10;outline-offset:4px}.eyebrow{font-size:.78rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.lead{font-size:1.15rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin:1.5rem 0}.metric{padding:1rem;border:1px solid var(--line);border-radius:.55rem;background:var(--wash)}.metric b{display:block;font-size:2.1rem;line-height:1.1}.small{font-size:.88rem;color:var(--muted)}nav{background:var(--wash);padding:1.2rem 1.5rem;border-radius:.6rem}nav ol{list-style:none;padding:0;columns:2;column-gap:2rem}nav li{margin:.4rem 0;break-inside:avoid}.note{background:#fdf4e6;border-left:5px solid #b76716;padding:1rem 1.3rem}.ok{background:var(--wash);border-left:5px solid var(--accent);padding:1rem 1.3rem}pre{background:var(--code);color:#f0f5fa;padding:1.15rem;overflow:auto;border-radius:.5rem;font-size:.83rem;line-height:1.55;tab-size:4}code{font-family:ui-monospace,Consolas,monospace;font-size:.9em}pre code{font-size:inherit}p code,td code{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:.94rem}td,th{text-align:left;vertical-align:top;padding:.65rem;border-bottom:1px solid var(--line)}th{background:var(--wash)}.scroll{overflow-x:auto}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;align-items:stretch}.step{border:1px solid var(--line);border-top:4px solid var(--accent);padding:1rem;border-radius:.4rem}.step strong{display:block;margin-bottom:.4rem}figure{margin:1.5rem 0}figcaption{font-size:.88rem;color:var(--muted);margin-top:.75rem}footer{border-top:1px solid var(--line);padding:1.5rem 0;color:var(--muted);font-size:.9rem}li{margin:.4rem 0}@media(max-width:650px){nav ol{columns:1}.steps{grid-template-columns:1fr}td,th{padding:.45rem}body{font-size:16px}}@media print{body,main{background:white;box-shadow:none}header{background:white;color:#172b3c;padding:0 0 1rem}header p{color:#435969}main{padding:0}pre{background:#f4f4f4;color:#111;white-space:pre-wrap;overflow-wrap:anywhere}h2,h3{break-after:avoid}.metric,.step,figure{break-inside:avoid}a{color:#172b3c}}
+</style></head><body><header><div class="eyebrow">Library deep dives / 2026-11-29 / C++20</div><h1>Boost.Multiprecision<br>Fixed width, variable scratch</h1><p class="lead">A bounded integer is not necessarily a bounded-memory arithmetic operation. An experimentally verified look at widening, explicit overflow contracts, and an unexpectedly allocating fixed-precision multiply.</p><p>Research edition · Boost 1.83.0 pinned experiment · Boost Software License 1.0</p></header><main>
+<div class="metrics"><div class="metric"><b>10,000</b>product and serialization cases</div><div class="metric"><b>0</b>observed C++ allocation calls in the 128/256-bit test</div><div class="metric"><b>1</b>observed C++ allocation call in a 4096-bit multiply</div></div>
+<nav aria-label="Table of contents"><strong>Table of contents</strong><ol><li><a href="#overview">01 · The decision</a></li><li><a href="#semantics">02 · Arithmetic contracts</a></li><li><a href="#scratch">03 · The hidden allocation</a></li><li><a href="#proof">04 · Widen, check, commit</a></li><li><a href="#code">05 · Complete host experiment</a></li><li><a href="#build">06 · CMake / Ninja integration</a></li><li><a href="#results">07 · Measured evidence</a></li><li><a href="#applications">08 · RISCue, VeloSim and .NET</a></li><li><a href="#alternatives">09 · Alternatives and tradeoffs</a></li><li><a href="#qualification">10 · Qualification matrix</a></li><li><a href="#references">11 · Sources and licensing</a></li></ol></nav>
+<section id="overview"><h2>01 · The decision</h2><p>Wide integers solve real problems in a hardware simulator: 128-bit timestamp domains, extended intermediate products, address arithmetic, and fixed-width register models. On a typical microcontroller a wide operation may instead be software-emulated. Boost.Multiprecision provides a common numeric interface with several backends; this study restricts itself to the header-only fixed-precision unsigned integer backend, not floating-point, rational, GMP or arbitrary-precision APIs.</p><div class="note"><strong>Decision:</strong> qualify a narrow, explicit set of operations and widths. Do not approve every operation on a type merely because its persistent storage is inline. In Boost 1.83.0, the large multiplication implementation can allocate scratch memory despite a <code>void</code> allocator in the declared fixed-precision type.</div><p>The repository inventory was checked before choosing this library: 41 prior HTML entries were present, including ETL, Boost.SafeNumerics, Boost.Rational and libfixmath. Multiprecision is a distinct library; this study adds a resource-contract investigation rather than revisiting their error or fixed-point models.</p></section>
+<section id="semantics"><h2>02 · Arithmetic contracts</h2><p>The five backend parameters specify inline capacity, precision limit, sign convention, error policy and allocator. The fixed-width aliases use equal minimum and maximum bit counts, unsigned magnitude, unchecked arithmetic and <code>void</code> as the allocator. The 1.83 documentation <a href="#r1">[1]</a> describes these and supplies fixed and arbitrary precision factorial examples.</p>
+<div class="scroll"><table><thead><tr><th scope="col">Type</th><th scope="col">Value contract</th><th scope="col">Resource / error risk</th></tr></thead><tbody>
+<tr><td><code>cpp_int</code></td><td>Variable precision signed integer</td><td>May grow dynamic storage</td></tr><tr><td><code>uint128_t</code></td><td>Unsigned modulo 2<sup>128</sup></td><td>Silent wrap if exact value required</td></tr><tr><td><code>checked_uint128_t</code></td><td>Same unsigned range, reports overflow via exception</td><td>Not an exception-free recoverable API</td></tr><tr><td><code>uint256_t</code></td><td>Unsigned modulo 2<sup>256</sup></td><td>Widened intermediate for two 128-bit operands</td></tr><tr><td><code>int128_t</code></td><td>Signed magnitude, 128 magnitude bits plus sign</td><td>Not equivalent to two's-complement System.Int128</td></tr></tbody></table></div>
+<p>Unchecked overflow is intentional for modulo arithmetic, not an error detector. Checked types may throw on narrowing or arithmetic overflow. Do not depend on destination state following a failed checked operation: upstream's current documentation explicitly leaves that state unspecified <a href="#r2">[2]</a>. An unchecked division by zero is still an error; avoid exposing it to ordinary event data. Fixed-precision aliases default to disabled expression templates, which helps make the evaluation points explicit, but does not certify timing.</p><p>For a simulator register of exactly N bits, modulo 2<sup>N</sup> may be correct. For a physical quantity, sequence count or allocation-size calculation, wrapping is usually unacceptable. Do not reuse the same wrapper for these different semantics.</p></section>
+<section id="scratch"><h2>03 · The hidden allocation</h2><p>At large active operand lengths, the multiplication implementation uses Karatsuba rather than ordinary limb-by-limb multiplication. The inspected Boost 1.83 header <code>boost/multiprecision/cpp_int/multiply.hpp</code> has a default cutoff of 40 limbs (configurable), and the fixed-precision <code>setup_karatsuba</code> overload constructs a variable-precision backend with an actual standard allocator for scratch storage. <a href="#r3">[3]</a></p><figure><div class="steps" role="group" aria-label="How fixed width multiplication can allocate"><div class="step"><strong>1. Fixed operands</strong>4096-bit values with inline representation and void allocator.</div><div class="step"><strong>2. Algorithm selection</strong>Large active limb count triggers Karatsuba scratch path.</div><div class="step"><strong>3. Temporary memory</strong>Variable-precision scratch uses a standard allocator; final result wraps to 4096 bits.</div></div><figcaption>The storage contract of the result and the scratch contract of the implementation are separate. This diagram describes the inspected 1.83 implementation and measured host example, not a claim about all versions or platforms.</figcaption></figure><p>We multiplied two maximum 4096-bit unsigned values. The modular result was one, as expected, and the allocation hook counted one call. The hook is armed only during the multiplication. This is a concrete counterexample to a blanket no-allocation interpretation of the backend documentation, not a claim that all fixed-width operations allocate. Requalify every version and target.</p><p>Formatting and string parsing are additional paths to exclude from the real-time whitelist until independently checked. A fixed-size value can still be converted to a dynamically allocated string. Even a no-heap path can consume unacceptable stack space or have data-dependent runtime.</p></section>
+<section id="proof"><h2>04 · Widen, check, commit</h2><p>For unsigned operands a and b each in [0, 2<sup>128</sup> − 1], their largest possible product is (2<sup>128</sup> − 1)<sup>2</sup> = 2<sup>256</sup> − 2<sup>129</sup> + 1, strictly below 2<sup>256</sup>. Thus the 256-bit intermediate can represent every exact product. Compare it to the 128-bit maximum before narrowing. This is a mathematical argument about the value domain, not a verification of the implementation.</p><figure><div class="steps"><div class="step"><strong>Widen both</strong><code>U256(a) * U256(b)</code><p>Widen before multiplication, never after.</p></div><div class="step"><strong>Compare</strong><code>wide &gt; max128</code><p>Reject out-of-range products with a status.</p></div><div class="step"><strong>Commit</strong><code>out = static_cast&lt;U128&gt;(wide)</code><p>Only modify the output on success.</p></div></div><figcaption>Failure preserves the previous output, including when output aliases an operand. The example is single-threaded; no atomicity or synchronization guarantee is implied.</figcaption></figure><p>For replay, the code defines a 16-byte little-endian wire representation. A 128-bit value with bit 127 set and low word 0x1234 begins 34 12, ends 80, and has zero bytes in between. Do not serialize <code>sizeof(U128)</code> raw object bytes; implementation layout can change. A fixed 16-byte field must still be length-checked before copying from an external frame.</p></section>
+<section id="code"><h2>05 · Complete host experiment</h2><p>Save as <code>main.cpp</code>. The product and codec are portable C++20 using the Boost API. The test harness is intentionally Linux/GCC-specific: it uses POSIX aligned allocation, a GNU native 128-bit integer as an independent oracle, and a single-threaded global allocation hook. The aborting Boost exception hooks belong to the test executable, not a header or a replacement for a production fault-management policy.</p><pre tabindex="0"><code>#include &lt;boost/multiprecision/cpp_int.hpp&gt;
+#include &lt;boost/throw_exception.hpp&gt;
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstdio&gt;
+#include &lt;limits&gt;
+#include &lt;new&gt;
+#include &lt;exception&gt;
+
+// Test-only instrumentation: ordinary and aligned C++ allocation calls.
+static bool armed = false;
+static std::size_t calls = 0;
+void* operator new(std::size_t n) {
+    if (armed) ++calls;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    std::abort();
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void* operator new(std::size_t n, std::align_val_t a) {
+    if (armed) ++calls;
+    void* p = nullptr;
+    if (posix_memalign(&amp;p, static_cast&lt;std::size_t&gt;(a), n ? n : 1) == 0) return p;
+    std::abort();
+}
+void* operator new[](std::size_t n, std::align_val_t a) { return ::operator new(n, a); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+namespace boost {
+[[noreturn]] void throw_exception(std::exception const&amp;) { std::abort(); }
+[[noreturn]] void throw_exception(std::exception const&amp;, boost::source_location const&amp;) { std::abort(); }
+}
+using U128 = boost::multiprecision::uint128_t;
+using U256 = boost::multiprecision::uint256_t;
+using Bytes = std::array&lt;std::uint8_t, 16&gt;;
+static_assert(std::numeric_limits&lt;U128&gt;::digits == 128);
+static_assert(std::numeric_limits&lt;U256&gt;::digits == 256);
+// On failure preserve out, even when it aliases an input.
+[[nodiscard]] bool try_mul(const U128&amp; a, const U128&amp; b, U128&amp; out) {
+    const U256 wide = U256(a) * U256(b);
+    if (wide &gt; U256((std::numeric_limits&lt;U128&gt;::max)())) return false;
+    out = static_cast&lt;U128&gt;(wide);
+    return true;
+}
+Bytes encode(U128 n) {
+    Bytes bytes{};
+    for (auto&amp; b : bytes) {
+        b = static_cast&lt;std::uint8_t&gt;((n &amp; U128(255)).convert_to&lt;unsigned&gt;());
+        n &gt;&gt;= 8;
+    }
+    return bytes;
+}
+U128 decode(const Bytes&amp; bytes) {
+    U128 n = 0;
+    for (auto i = bytes.rbegin(); i != bytes.rend(); ++i) {
+        n &lt;&lt;= 8;
+        n |= U128(*i);
+    }
+    return n;
+}
+void require(bool ok) { if (!ok) std::abort(); }
+int main() {
+    const U128 max = (std::numeric_limits&lt;U128&gt;::max)();
+    const U128 top = U128(1) &lt;&lt; 127;
+    U128 out = 7;
+    armed = true;
+    require(try_mul(max, 1, out) &amp;&amp; out == max);
+    require(!try_mul(max, 2, out) &amp;&amp; out == max);
+    require(!try_mul(top, 2, out) &amp;&amp; out == max);
+    require(try_mul(top, 0, out) &amp;&amp; out == 0);
+    require(!try_mul(max, max, out) &amp;&amp; out == 0);
+    out = top;
+    require(!try_mul(out, 2, out) &amp;&amp; out == top);
+    require(try_mul(out, 1, out) &amp;&amp; out == top);
+    Bytes golden{}; golden[0] = 0x34; golden[1] = 0x12; golden[15] = 0x80;
+    require(encode(top | U128(0x1234)) == golden);
+    require(decode(golden) == (top | U128(0x1234)));
+    require(decode(encode(max)) == max);
+    for (std::uint64_t i = 0; i &lt; 10000; ++i) {
+        const std::uint64_t a = i * UINT64_C(987654321);
+        const std::uint64_t b = i * UINT64_C(123456789);
+        // Independent native 128-bit oracle (GCC host extension).
+        const unsigned __int128 oracle = static_cast&lt;unsigned __int128&gt;(a) * b;
+        require(try_mul(U128(a), U128(b), out));
+        require((out &amp; U128(UINT64_MAX)).convert_to&lt;std::uint64_t&gt;() == static_cast&lt;std::uint64_t&gt;(oracle));
+        require((out &gt;&gt; 64).convert_to&lt;std::uint64_t&gt;() == static_cast&lt;std::uint64_t&gt;(oracle &gt;&gt; 64));
+        require(decode(encode(out)) == out);
+    }
+    armed = false;
+    require(calls == 0);
+    using U4096 = boost::multiprecision::number&lt;boost::multiprecision::cpp_int_backend&lt;4096,4096,boost::multiprecision::unsigned_magnitude,boost::multiprecision::unchecked,void&gt;&gt;;
+    const U4096 large = (std::numeric_limits&lt;U4096&gt;::max)();
+    calls = 0;
+    armed = true;
+    const U4096 wrapped = large * large;
+    armed = false;
+    require(wrapped == 1);
+    const auto large_calls = calls;
+    require(large_calls &gt; 0);
+    calls = 0;
+    std::printf("4096-bit fixed multiply: new calls=%zu\n", large_calls);
+    std::printf("10000 product/serialization cases; 10 boundary checks; new calls=%zu; U128=%zu U256=%zu\n", calls, sizeof(U128), sizeof(U256));
+}</code></pre><p>The last printed zero reports the first probe's count (verified before the counter was reset); the large probe prints its captured count separately. The 10,000 inputs form a deterministic correlated sequence of 64-bit pairs, not exhaustive 128-bit testing. Additional full-width independently generated cases are necessary.</p></section>
+<section id="build"><h2>06 · CMake / Ninja integration</h2><p>Use a locked Boost distribution and an explicit include dependency. This tested example targets the installed 1.83.0 package and GNU compiler; use a toolchain file and compiler-specific warning options for other platforms. The test's POSIX hook and native integer extension require replacement on Windows/MSVC or on compilers without native 128-bit support.</p><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(wide_integer_probe LANGUAGES CXX)
+find_package(Boost 1.83 EXACT REQUIRED)
+add_executable(probe main.cpp)
+target_link_libraries(probe PRIVATE Boost::headers)
+target_compile_features(probe PRIVATE cxx_std_20)
+target_compile_definitions(probe PRIVATE BOOST_NO_EXCEPTIONS)
+target_compile_options(probe PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+enable_testing()
+add_test(NAME wide_integer_probe COMMAND probe)</code></pre><pre tabindex="0"><code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build -V
+
+# Optional host undefined-behavior probe:
+g++ -std=c++20 -O1 -g -DBOOST_NO_EXCEPTIONS -fno-exceptions \
+    -fno-rtti -fsanitize=undefined -fno-sanitize-recover=all main.cpp -o ubsan
+./ubsan</code></pre><p>CMake 3.31.6 issued a developer warning about CMP0167 (legacy FindBoost policy); the build succeeded. For a deployment with a complete Boost CMake package, prefer <code>find_package(Boost 1.83.0 EXACT CONFIG REQUIRED)</code> after verifying the package exports <code>Boost::headers</code>. That alternative was not tested here. Pin the complete source revision and package checksum in the dependency manifest; do not simply point at the upstream development branch.</p></section>
+<section id="results"><h2>07 · Measured evidence</h2><p>Actual execution on Linux x86-64, GCC 14.2.0, installed Boost 1.83.0 headers, CMake 3.31.6 and Ninja 1.12.1. Release build with exceptions and RTTI disabled, compiler warnings promoted to errors.</p><div class="scroll"><table><thead><tr><th scope="col">Experiment</th><th scope="col">Observed result</th></tr></thead><tbody><tr><td>CTest</td><td>1/1 passed</td></tr><tr><td>Independent native-oracle product comparisons and round trips</td><td>10,000 cases passed</td></tr><tr><td>Boundary, overflow, alias and golden codec cases</td><td>10 explicit checks passed</td></tr><tr><td>Ordinary and aligned C++ new calls in small test</td><td>0</td></tr><tr><td>4096-bit maximum × maximum, unchecked fixed backend</td><td>Result 1, one observed C++ allocation call</td></tr><tr><td>UBSan host run</td><td>Passed both probes</td></tr><tr><td>sizeof(U128) / sizeof(U256)</td><td>16 / 48 bytes</td></tr></tbody></table></div><pre tabindex="0"><code>4096-bit fixed multiply: new calls=1
+10000 product/serialization cases; 10 boundary checks; new calls=0; U128=16 U256=48</code></pre><p class="note"><strong>Evidence limits:</strong> The hooks do not intercept all direct C allocation, alternate allocators, or OS memory APIs. The test is single-threaded and not a proof of allocation freedom. No timing benchmark, worst-case stack measurement, target hardware build, exhaustive 128-bit enumeration, or complete Boost upstream test suite was run. The measured sizes are ABI-specific and do not include temporary stack usage.</p></section>
+<section id="applications"><h2>08 · RISCue, VeloSim and .NET</h2><h3>Proposed: RISCue active-object arithmetic</h3><p>Define distinct value types such as <code>Tick128</code> and <code>Sequence128</code>. Keep arithmetic contracts inside their interfaces. A failed scale operation emits a bounded error status; the receiving hierarchical state machine decides whether to reject configuration, transition to a degraded state, or record a diagnostic. The scheduler must never invoke arbitrary-width multiplication through a generic type-erased numeric interface.</p><h3>Proposed: VeloSim fixed-width registers</h3><p>Represent known unsigned register values with explicit modulo semantics. HDL four-state logic still requires separate known/unknown masks, signed interpretation rules, and correct sizing before each operator; an integer alone is not a SystemVerilog value. For expression widths beyond the qualified profile, use a dedicated simulator backend or a deliberately non-real-time allocation policy. Store byte-encoded values with width and schema version, not object memory.</p><h3>Proposed: C#/.NET 10 Native AOT</h3><p>For unsigned 128-bit fields, use <code>System.UInt128</code> and a fixed 16-byte codec with an explicit byte order. One possible overflow contract is to check <code>b != 0 &amp;&amp; a &gt; UInt128.MaxValue / b</code> before multiplying; the operation then fits. Compare cross-language golden vectors for zero, maximum, top bit, and overflow. Division may have data-dependent timing; the C# proposal is not compiled or benchmarked in this study. BigInteger is useful as an offline oracle, but may allocate and should not silently replace the bounded runtime profile.</p><h3>Actual external use, not inferred deployment</h3><p>The maintained Wide-Integer repository documents Boost.Multiprecision use in some examples and tests, including a Miller–Rabin verification example and build instructions with Boost includes <a href="#r4">[4]</a>. This verifies documented test/example adoption, not use in production spacecraft or certified embedded systems. No RISCue or VeloSim deployment was verified. Boost.Geometry 1.83 contains conditional multiprecision promotion code, but its header explicitly disables that path; it is not counted as enabled adoption.</p></section>
+<section id="alternatives"><h2>09 · Alternatives and tradeoffs</h2><div class="scroll"><table><thead><tr><th scope="col">Option</th><th scope="col">When useful</th><th scope="col">Qualification concern</th></tr></thead><tbody><tr><td>Native uint64_t / compiler unsigned __int128</td><td>Existing width is enough; minimal dependencies</td><td>128-bit extension not standard C++20; target support and software helpers vary</td></tr><tr><td>Boost.Multiprecision fixed backend</td><td>Common wider integer interface and explicit modular arithmetic</td><td>Hidden scratch paths, signed magnitude, larger ABI layout</td></tr><tr><td>Wide-Integer</td><td>Candidate for configurable limb widths and embedded evaluation</td><td>Separate dependency; verify allocator and scratch policy rather than assume it</td></tr><tr><td>Dedicated fixed limb array</td><td>Small whitelist of operations requiring explicit storage and operation bounds</td><td>Carry, shifts and overflow logic become owned verification obligations</td></tr><tr><td>Arbitrary precision cpp_int / BigInteger</td><td>Host reference model and golden-vector generation</td><td>Dynamic memory and variable latency are allowed only in the host profile</td></tr></tbody></table></div><p>The widen-and-check idiom may cost more stack and cycles than a pre-division guard or platform-specific overflow intrinsic. Benchmark representative full-width values and real target architectures before choosing. Do not infer constant-time or cryptographic suitability from fixed precision.</p></section>
+<section id="qualification"><h2>10 · Qualification matrix</h2><p>The following are proposed requirements and verification gates, not accepted flight or RTOS requirements.</p><div class="scroll"><table><thead><tr><th scope="col">ID</th><th scope="col">Requirement / verification</th><th scope="col">Evidence</th></tr></thead><tbody><tr><td>WIDE-01</td><td>Exact product when representable; reject overflow and preserve destination. Independent oracle, full-width adversarial cases and alias tests.</td><td>Partial: native oracle and boundary checks passed</td></tr><tr><td>WIDE-02</td><td>No allocation in approved runtime operations. Instrument all allocator entry points, stress maximum active limbs and enforce width restrictions.</td><td>Partial: new hooks zero for small profile; counterexample for large profile</td></tr><tr><td>WIDE-03</td><td>Stable canonical 16-byte encoding with exact frame-length checks. Compare cross-language vectors and reject malformed messages.</td><td>Partial: golden and round trips passed; parser/AOT not tested</td></tr><tr><td>WIDE-04</td><td>No exceptions in normal error handling; unexpected errors invoke target fault policy.</td><td>Partial: host no-exception build, abort hooks; target fault path untested</td></tr><tr><td>WIDE-05</td><td>Bound stack and execution time for each width/operation/target.</td><td>Open: instrument stack, inspect emitted helpers, measure and analyze WCET</td></tr><tr><td>WIDE-06</td><td>Exact dependency revision, compiler and configuration reproducible in CI; review all changes to arithmetic paths.</td><td>Partial: installed release pinned by version, no package checksum recorded</td></tr></tbody></table></div><div class="ok"><strong>Integration order:</strong> begin with host-side golden-vector generation and the narrow U128/U256 experiment. Add a width-limited target wrapper, fail builds on unapproved types, and repeat allocation/stack tests with the actual cross compiler. Only then consider admission into a hard real-time active-object handler.</div></section>
+<section id="references"><h2>11 · Primary sources and licensing</h2><p>Boost.Multiprecision's native backend is under the Boost Software License 1.0 (BSL-1.0), not MIT. BSL permits commercial use, modification and redistribution; preserve the required copyright notices and license text in source distributions. The license includes an exception for copies solely in machine-executable object code generated by a source-language processor. Verify all bundled dependencies independently; choosing GMP/MPFR would introduce separate terms. This is a technical licensing summary, not legal advice.</p><ol><li id="r1"><a href="https://www.boost.org/doc/libs/1_83_0/libs/multiprecision/doc/html/boost_multiprecision/tut/ints/cpp_int.html">Boost 1.83 cpp_int documentation</a> — backend parameters, errors, representations and example.</li><li id="r2"><a href="https://www.boost.org/doc/libs/latest/libs/multiprecision/doc/html/boost_multiprecision/tut/ints/cpp_int.html">Current upstream cpp_int documentation</a> — checked-operation failure notes; current docs not used as a substitute for the pinned build.</li><li id="r3"><a href="https://github.com/boostorg/multiprecision/blob/boost-1.83.0/include/boost/multiprecision/cpp_int/multiply.hpp">Boost 1.83 multiplication implementation</a> — locally inspected installed header, fixed-precision Karatsuba scratch path.</li><li id="r4"><a href="https://github.com/ckormanyos/wide-integer">Wide-Integer upstream README</a> — documented Boost use in examples and tests.</li><li><a href="https://github.com/boostorg/multiprecision">Boost.Multiprecision source repository</a> — backend overview and language support.</li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a> — full license text.</li><li><a href="https://www.boost.org/doc/libs/1_83_0/libs/multiprecision/doc/html/boost_multiprecision/tut/fwd.html">Boost 1.83 forward declarations and aliases</a> — type definitions.</li></ol><p class="small">Research and host experiment performed November 29, 2026. This article is self-contained; the linked primary sources require network access. Source review, mathematical range analysis and measured host observations are separately identified. No independent human review, hardware certification, or full upstream validation is claimed.</p></section><footer>Library Deep Dives · 2026-11-29 · Engineering notebook<br>Fixed precision ≠ fixed scratch memory. Qualify operations, not just types.</footer></main></body></html>
