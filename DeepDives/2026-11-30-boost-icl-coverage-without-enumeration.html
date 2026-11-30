@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boost.ICL — Coverage Without Enumeration | 2026-11-30</title>
+<meta name="description" content="A tested C++20 interval algebra and fixed-capacity export pattern for deterministic embedded systems and verification.">
+<style>
+:root{color-scheme:light;--ink:#173047;--muted:#4b6171;--paper:#fff;--accent:#14645d;--line:#cddbe1;--soft:#eaf4f2}
+*{box-sizing:border-box}body{margin:0;background:#f1f5f7;color:var(--ink);font:17px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main,header,footer{max-width:980px;margin:auto;padding:clamp(16px,4vw,48px)}header{background:#13374b;color:white;border-bottom:6px solid #48afa2}header p{max-width:75ch}header a{color:#fff}
+h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.07;letter-spacing:-.035em;margin:.4em 0}h2{font-size:1.65rem;line-height:1.2;margin:0 0 1rem}h3{line-height:1.3}main{background:var(--paper)}section{padding:1.8rem 0;border-top:1px solid var(--line);scroll-margin-top:1rem}a{color:#075e78;text-underline-offset:.15em;overflow-wrap:anywhere}a:focus-visible{outline:3px solid #d78c26;outline-offset:3px}
+nav ol{columns:2;column-gap:2.5rem;padding-left:1.5rem}nav li{break-inside:avoid;margin:.25rem 0}.eyebrow{font-size:.82rem;letter-spacing:.1em;text-transform:uppercase;font-weight:700}.lede{font-size:1.15rem}.note{background:var(--soft);border-left:4px solid var(--accent);padding:1rem 1.2rem;margin:1.2rem 0}.warn{background:#fff4de;border-left:4px solid #a85c0a;padding:1rem 1.2rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin:1rem 0}.metric{border:1px solid var(--line);border-radius:10px;padding:1rem}.metric strong{display:block;font-size:2rem;line-height:1.1;color:var(--accent)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}p code,li code,td code{background:#eef2f4;padding:.1em .2em;overflow-wrap:anywhere}pre{background:#142c3b;color:#eff8fa;padding:1rem;border-radius:8px;overflow:auto;line-height:1.5;tab-size:4}pre code{font-size:inherit}table{width:100%;border-collapse:collapse;font-size:.95rem}th,td{padding:.65rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{background:#edf4f6}.scroll{overflow-x:auto}figure{margin:1.5rem 0}svg{width:100%;height:auto;display:block}figcaption,small{color:var(--muted);font-size:.9rem}footer{color:var(--muted);font-size:.9rem}.skip{position:absolute;left:-9999px}.skip:focus{left:1rem;top:1rem;background:white;color:#123;padding:.5rem;z-index:5}
+@media(max-width:560px){nav ol{columns:1}th,td{padding:.4rem}body{font-size:16px}}@media print{body,main,header{background:white;color:black}header{border-bottom:2px solid black}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f5f5;color:black}section{break-before:auto}figure,.metric{break-inside:avoid}a{color:black}main,header,footer{padding:12px}}
+</style></head><body><a class="skip" href="#main">Skip to content</a>
+<header><div class="eyebrow">Daily library deep dive · November 30, 2026</div><h1>Boost.ICL<br>Coverage Without Enumeration</h1><p class="lede">Use interval algebra to find holes in a test domain, then compile the result into a bounded, immutable lookup table. Keep the dynamic container on the host—not in the real-time kernel.</p><p>C++20 · Requirements traceability · Deterministic simulation · BSL-1.0</p></header>
+<main id="main"><nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#intro">Why intervals matter</a></li><li><a href="#semantics">Three representations, three contracts</a></li><li><a href="#trap">Overlap and zero-value traps</a></li><li><a href="#boundary">Endpoint arithmetic</a></li><li><a href="#design">Host-to-target architecture</a></li><li><a href="#lab">Complete tested C++20 lab</a></li><li><a href="#build">Reproduce with CMake and Ninja</a></li><li><a href="#results">Actual test evidence</a></li><li><a href="#adoption">Evidence of adoption</a></li><li><a href="#tradeoffs">Tradeoffs and qualification</a></li><li><a href="#trace">Traceability and acceptance</a></li><li><a href="#references">Primary references</a></li></ol></nav>
+<section id="intro"><h2>1. Why intervals matter</h2><p>A simulator might need to verify that every address in a register bank is assigned, every tick of a required observation window has evidence, or every boundary case in a specified integer range has been exercised. A set containing billions of individual integers is an expensive representation of what might be only three contiguous ranges. ICL (Interval Container Library), authored by Joachim Faulhaber, represents runs directly and provides operations for combining, subtracting and intersecting them. It is a host-side tool for this design, not a replacement for a fixed-capacity runtime container. [1,2]</p>
+<div class="note"><strong>Decision:</strong> Use ICL in build-time validation or verification tooling. Generate a canonical fixed-size table, fail the build if capacity is exceeded, and keep source requirement and test IDs in a separate evidence manifest. A coverage interval proves only what its underlying evidence establishes.</div>
+<p>Today's selection follows inspection of 42 existing DeepDives filenames, including the duplicate ETL entries and previous numeric, queue and metaprogramming topics. No earlier ICL article was present by filename.</p></section>
+<section id="semantics"><h2>2. Three representations, three contracts</h2><div class="scroll"><table><thead><tr><th>Type</th><th>What it retains</th><th>Where it fits</th></tr></thead><tbody><tr><td><code>interval_set</code></td><td>Union of occupied points; touching and overlapping segments coalesce.</td><td>Coverage or forbidden address ranges.</td></tr><tr><td><code>separate_interval_set</code></td><td>Coalesces overlaps but retains boundaries of merely adjacent intervals.</td><td>Adjacent region separation.</td></tr><tr><td><code>split_interval_set</code></td><td>Preserves inserted interval boundaries during addition.</td><td>Partition analysis, not full provenance.</td></tr><tr><td><code>interval_map</code></td><td>Associated values combined across overlaps, with compatible neighbors merged.</td><td>Coverage multiplicity, using a defined combining operation.</td></tr><tr><td><code>split_interval_map</code></td><td>Partition boundaries retained even with equal adjacent values.</td><td>Inspection of contributing range boundaries.</td></tr></tbody></table></div><p>In the tested discrete domain, <code>size()</code> counts represented points; <code>iterative_size()</code> counts stored segments. The latter is the relevant number for bounded export capacity. Do not infer a general storage or timing bound from cardinality. [1,3]</p>
+<figure><svg viewBox="0 0 640 248" role="img" aria-labelledby="diagram-title diagram-desc"><title id="diagram-title">Tested ranges and remaining gap</title><desc id="diagram-desc">Required addresses zero through fifteen. Tests cover zero through five, four through nine, and twelve through fifteen. The union has two ranges; addresses ten and eleven are missing.</desc>
+<rect x="126" y="18" width="480" height="22" rx="3" fill="#cddbe1"/><text x="12" y="34" font-size="15" fill="#173047">Required</text>
+<g fill="#14645d"><rect x="126" y="54" width="180" height="22" rx="3"/><rect x="246" y="88" width="180" height="22" rx="3"/><rect x="486" y="122" width="120" height="22" rx="3"/></g>
+<g font-size="15" fill="#173047"><text x="12" y="70">Test A</text><text x="12" y="104">Test B</text><text x="12" y="138">Test C</text><text x="12" y="172">Union</text><text x="12" y="206">Missing</text></g>
+<rect x="126" y="156" width="300" height="22" rx="3" fill="#14645d"/><rect x="486" y="156" width="120" height="22" rx="3" fill="#14645d"/><rect x="426" y="190" width="60" height="22" rx="3" fill="#b56615"/>
+<g font-size="13" fill="#173047" text-anchor="middle"><text x="126" y="236">0</text><text x="246" y="236">4</text><text x="306" y="236">6</text><text x="426" y="236">10</text><text x="486" y="236">12</text><text x="606" y="236">16</text></g></svg><figcaption>Half-open intervals. Required [0,16); union [0,10) ∪ [12,16); uncovered [10,12). The right edge is excluded.</figcaption></figure></section>
+<section id="trap"><h2>3. Overlap and zero-value traps</h2><p>Set union is idempotent: adding the same interval twice does not increase covered cardinality. Map addition is different: the default numeric combine operation adds overlapping values. Adding [0,6) with value 1 and [4,10) with value 1 yields multiplicity 2 at address 4. A retry of the same test would inflate the multiplicity, so deduplicate evidence by stable test execution ID before adding counts. The default partial absorber also removes identity-valued segments; an added zero does not create an observable mapped range. Both behaviors were reproduced in the lab. [1,4,5]</p><div class="warn"><strong>Never use integer test IDs as additive map payloads.</strong> The sum of two IDs is not the set of their contributors. Keep provenance separately, or explicitly define a set-union codomain with its own memory and complexity contract. Likewise, absent and explicitly zero need separate modeling when semantically different. Count overflow must be prevented through a checked bound or validated by the caller.</div>
+<p>For pass/fail evidence, distinguish required, executed, passed and waived sets. A waiver must carry authority, scope and expiration; it must not silently turn into a passing test. A union can conceal a conflict between two address owners, so check intersections before union when exclusive ownership is a requirement.</p></section>
+<section id="boundary"><h2>4. Endpoint arithmetic: one extra bit</h2><p>A 32-bit address domain contains 2<sup>32</sup> values, including <code>0xffffffff</code>. Its half-open representation needs the endpoint 0x100000000, which cannot fit in 32 bits. The example uses 64-bit endpoints and checks <code>lo &lt; hi &lt;= 2^32</code>. This makes conversion from the largest address safe. For discrete intervals the library may represent equivalent endpoint forms, so use <code>first</code> and <code>last</code> rather than assuming a raw upper bound is exclusive. [3]</p><p>Reject malformed ranges before constructing ICL objects. If accepting base-plus-length inputs, validate the base and length against the remaining extent before addition. For a full 64-bit address space, a 64-bit exclusive endpoint cannot encode the whole domain; use a wider type or a distinct top sentinel with explicit operations. Do not extrapolate the tested 32-bit design to that case. Cardinality may also overflow on platforms whose size type cannot represent the full domain.</p></section>
+<section id="design"><h2>5. Host-to-target architecture</h2><div class="scroll"><table><thead><tr><th>Stage</th><th>Contract</th><th>Failure behavior</th></tr></thead><tbody><tr><td>Manifest</td><td>Stable IDs; address space or clock epoch; units; validated half-open endpoints; evidence hashes.</td><td>Reject malformed or inconsistent input.</td></tr><tr><td>Host ICL</td><td>Construct union, compare against required domain, report holes, overlap and out-of-domain data.</td><td>Fail generation; retain detailed evidence.</td></tr><tr><td>Freeze</td><td>Sorted normalized segments; explicit capacity; no partial output on failure.</td><td>Reject oversize table, never truncate.</td></tr><tr><td>Runtime</td><td>Read-only fixed array; membership is at most N comparisons of ranges.</td><td>Unknown address gets explicit rejection.</td></tr></tbody></table></div>
+<p>RISCue could use the generated table for static access-policy checks or validated timer windows, and VeloSim could use it for permitted register domains or trace-gap auditing. SharpHDL/VeloFormal could use interval intersections to flag conflicting register regions. These are suggested applications, not established integrations. The lab performs membership, not access-width, privilege, alias or alignment validation; those need their own checks. For a multi-byte access, require the entire span to fit in a permitted region, using overflow-safe arithmetic.</p>
+<p>The simple linear scan is attractive at small N; a binary search might reduce comparisons for a large table but requires independently validated sorted non-overlapping input. Publish immutable tables before scheduler start, or define a separately qualified handover protocol. In a generated artifact, keep the table fields private or emit const storage to prevent invalid sizes. The lab uses a public struct for brevity and assumes only validated outputs reach <code>contains</code>. <code>freeze</code> assumes its set is built from validated 32-bit-domain intervals. It is not an arbitrary untrusted ICL deserializer.</p>
+<p>For a .NET 10 Native AOT host tool, the same interchange contract could use <code>readonly record struct Range(ulong Lo, ulong Hi)</code>, explicit units and a generated static array or caller-owned span. Validate once and compare golden vectors across languages; do not marshal C++ container or native struct layouts. AOT does not itself guarantee allocation-free execution. No C# build was performed.</p></section>
+<section id="lab"><h2>6. Complete tested C++20 lab</h2><p>Save as <code>main.cpp</code>. The test macro deliberately remains enabled in Release builds. Only the membership path operates on a fixed-size array; all ICL mutation is host-side. The freeze function stages a new table on the stack and commits it only after success. It does not catch allocation failures during host algebra, and it is not a concurrent publication primitive.</p><pre tabindex="0"><code>#include &lt;boost/icl/interval_set.hpp&gt;
+#include &lt;boost/icl/interval_map.hpp&gt;
+#include &lt;boost/icl/concept/interval.hpp&gt;
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;utility&gt;
+
+using U = std::uint64_t;
+namespace icl = boost::icl;
+using Set = icl::interval_set&lt;U&gt;;
+using Count = icl::interval_map&lt;U, unsigned&gt;;
+constexpr U limit = U{1} &lt;&lt; 32;
+struct Range { U lo{}, hi{}; };
+constexpr bool valid(Range r) { return r.lo &lt; r.hi &amp;&amp; r.hi &lt;= limit; }
+auto interval(Range r) { return icl::interval&lt;U&gt;::right_open(r.lo, r.hi); }
+
+bool add(Set&amp; s, Range r) {
+    if (!valid(r)) return false;
+    s.add(interval(r));
+    return true;
+}
+
+template&lt;std::size_t N&gt; struct Table {
+    std::array&lt;Range,N&gt; ranges{};
+    std::size_t size{};
+    bool contains(U x) const noexcept {
+        for (std::size_t i=0; i&lt;size; ++i)
+            if (ranges[i].lo &lt;= x &amp;&amp; x &lt; ranges[i].hi) return true;
+        return false;
+    }
+};
+
+template&lt;std::size_t N&gt; bool freeze(const Set&amp; s, Table&lt;N&gt;&amp; out) {
+    Table&lt;N&gt; next{};
+    for (const auto&amp; seg : s) {
+        if (next.size == N) return false;
+        // Normalize discrete endpoints; this input is confined to [0, 2^32).
+        Range r{icl::first(seg), icl::last(seg) + 1};
+        if (!valid(r)) return false;
+        next.ranges[next.size++] = r;
+    }
+    out = next;
+    return true;
+}
+
+#define CHECK(x) do { if (!(x)) { std::cerr &lt;&lt; "failure line " &lt;&lt; __LINE__ &lt;&lt; '\n'; return 1; } } while(false)
+int main() {
+    Set required, tested;
+    CHECK(add(required,{0,16}));
+    CHECK(add(tested,{0,6}));
+    CHECK(add(tested,{4,10}));
+    CHECK(add(tested,{12,16}));
+    CHECK(tested.iterative_size()==2 &amp;&amp; tested.size()==14);
+    Set missing=required;
+    missing -= tested;
+    CHECK(missing.size()==2 &amp;&amp; icl::contains(missing,U{10}) &amp;&amp; icl::contains(missing,U{11}));
+    Count counts;
+    counts += std::make_pair(interval({0,6}),1u);
+    counts += std::make_pair(interval({4,10}),1u);
+    CHECK(counts(3)==1 &amp;&amp; counts(4)==2 &amp;&amp; counts(10)==0);
+    Count zero;
+    zero += std::make_pair(interval({0,6}),0u);
+    CHECK(zero.empty());
+    Table&lt;1&gt; small{};
+    CHECK(freeze(missing,small));
+    CHECK(!freeze(tested,small) &amp;&amp; small.size==1 &amp;&amp; small.contains(10));
+    Table&lt;2&gt; table{};
+    CHECK(freeze(tested,table));
+    for (U x=0;x&lt;16;++x) CHECK(table.contains(x)==(x&lt;10 || x&gt;=12));
+    Set edge;
+    CHECK(add(edge,{limit-1,limit}) &amp;&amp; !add(edge,{limit,limit+1}));
+    CHECK(freeze(edge,table) &amp;&amp; table.contains(limit-1) &amp;&amp; !table.contains(limit));
+    CHECK(!add(edge,{4,4}) &amp;&amp; !add(edge,{9,2}));
+    // Exhaust all 45 nonempty intervals in [0,9), in ordered pairs.
+    unsigned pairs=0;
+    for (U a=0;a&lt;9;++a) for (U b=a+1;b&lt;=9;++b)
+    for (U c=0;c&lt;9;++c) for (U d=c+1;d&lt;=9;++d) {
+        Set s, gap, rev;
+        add(s,{a,b}); add(s,{c,d});
+        add(rev,{c,d}); add(rev,{a,b});
+        add(gap,{0,9}); gap-=s;
+        Table&lt;2&gt; t{};
+        CHECK(freeze(s,t) &amp;&amp; s==rev);
+        for(U x=0;x&lt;9;++x) {
+            const bool expected=(a&lt;=x &amp;&amp; x&lt;b)||(c&lt;=x &amp;&amp; x&lt;d);
+            CHECK(t.contains(x)==expected &amp;&amp; icl::contains(gap,x)==!expected);
+        }
+        ++pairs;
+    }
+    std::cout &lt;&lt; "PASS: " &lt;&lt; pairs &lt;&lt; " ordered interval pairs; " &lt;&lt; pairs*9
+              &lt;&lt; " pointwise oracle cases; table bytes=" &lt;&lt; sizeof(Table&lt;2&gt;) &lt;&lt; '\n';
+}</code></pre></section>
+<section id="build"><h2>7. Reproduce with CMake and Ninja</h2><p>Save as <code>CMakeLists.txt</code> next to the source. The lab uses the installed Boost 1.83 package configuration; ICL is header-based, but requires its transitive Boost headers. The exact version here records the experiment, not a recommendation to deploy an old dependency. Select a supported release, lock its source hash and rerun the regression suite before adopting it. Avoid mixing incompatible headers or configuration macros across translation units.</p><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.24)
+project(icl_coverage LANGUAGES CXX)
+find_package(Boost 1.83.0 EXACT CONFIG REQUIRED)
+add_executable(coverage main.cpp)
+target_link_libraries(coverage PRIVATE Boost::headers)
+target_compile_features(coverage PRIVATE cxx_std_20)
+set_target_properties(coverage PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(coverage PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME coverage COMMAND coverage)</code></pre><pre tabindex="0"><code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build -V
+g++ -std=c++20 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all main.cpp -o ubsan
+./ubsan</code></pre><p>For cross-compilation, keep this executable a native host build and generate a separate header consumed by the embedded toolchain. In CMake, a custom command should declare the manifest, generator and evidence inputs as dependencies and the generated header and report as outputs; write temporary files then publish only complete artifacts. Do not attempt to execute a cross-built target executable on the host. No generator command, cross build or generated header was implemented in this lab.</p></section>
+<section id="results"><h2>8. Actual test evidence</h2><div class="metrics"><div class="metric"><strong>2,025</strong>ordered interval pairs</div><div class="metric"><strong>18,225</strong>pointwise oracle cases</div><div class="metric"><strong>40 B</strong>two-range table on test host</div></div>
+<div class="scroll"><table><thead><tr><th>Check</th><th>Observed outcome</th></tr></thead><tbody><tr><td>GCC 14.2.0, Boost 1.83.0, CMake 3.31.6, Ninja 1.12.1; Linux x86-64</td><td>Release build succeeded; warnings treated as errors</td></tr><tr><td>CTest</td><td>1/1 passed</td></tr><tr><td>Exhaustive pairs of nonempty intervals in [0,9)</td><td>2,025 pairs; membership, complement and reversed insertion order passed</td></tr><tr><td>Multiplicity and identity absorption</td><td>Passed</td></tr><tr><td>Last 32-bit address, invalid ranges</td><td>Passed</td></tr><tr><td>Fixed-table overflow with previous output retained</td><td>Passed for the tested case</td></tr><tr><td>UndefinedBehaviorSanitizer</td><td>Passed same executable's checks</td></tr></tbody></table></div><pre><code>PASS: 2025 ordered interval pairs; 18225 pointwise oracle cases; table bytes=40</code></pre>
+<p>Each oracle case evaluates both exported membership and ICL complement against direct Boolean predicates; it is counted once, not twice. The ordered-pair enumeration covers every nonempty interval with endpoints 0 through 9. It does not cover arbitrary numbers of intervals, entire 32-bit domains or every error path. The table size includes two 16-byte ranges and the measured size field; ABI padding can vary. No allocation instrumentation, benchmarks, exception-disabled build, target hardware, thread tests, stack-watermark or WCET analysis was performed. A clean UBSan run is not proof of no undefined behavior for untested inputs.</p></section>
+<section id="adoption"><h2>9. Evidence of actual adoption</h2><p>The upstream documentation traces ICL's origins to Cortex Software GmbH's hospital information system, where date/time ranges were needed for billing and therapy scheduling. This is the author's historical account, not independently verified deployment certification. [6]</p><p>There is also concrete downstream evidence relevant to hardware engineering: OpenROAD issue #7100, opened April 11, 2025, includes a performance profile of OpenROAD in which a Boost ICL interval-set symbol appears while analyzing global-routing performance. That is direct evidence of reported execution in an external application; it is not a benchmark performed here or evidence of safety qualification. [7] A separate current source-file retrieval was unsuccessful, so no exact OpenROAD revision or current integration is claimed. The cited issue is the evidence.</p></section>
+<section id="tradeoffs"><h2>10. Tradeoffs and qualification</h2><div class="scroll"><table><thead><tr><th>Approach</th><th>Advantages</th><th>Limitations</th></tr></thead><tbody><tr><td>ICL host + frozen ranges</td><td>Rich interval algebra, compact runs, simple generated runtime</td><td>Dynamic host allocation, dependency footprint, conversion and evidence contracts</td></tr><tr><td>Sorted vector + sweep</td><td>Simple for static union; explicit storage budgeting</td><td>Must implement intersection, subtraction, edge semantics and testing</td></tr><tr><td>Fixed bitmap</td><td>Predictable direct indexing and inexpensive Boolean algebra</td><td>Memory proportional to entire domain; suitable only for modest dense domains</td></tr><tr><td>Fixed array of disjoint ranges</td><td>Explicit maximum memory; simple static lookup</td><td>Mutation and splitting are complex under capacity limits</td></tr></tbody></table></div>
+<p>ICL's default allocator is <code>std::allocator</code>; stored nodes and splitting/merging operations can require dynamic storage. A custom allocator alone does not establish a capacity policy or deterministic failure semantics. The number of stored segments can grow with fragmentation, and operations that touch many segments can have correspondingly variable work. [3,4] The lab intentionally does not run ICL inside an active-object event handler. Its fixed array lookup has a comparison-count bound, not a measured execution-time bound. For target qualification, measure generated code, stack use and memory accesses, account for interrupt interference and qualify the actual target compiler and hardware.</p>
+<p><strong>License:</strong> Boost Software License 1.0 (SPDX BSL-1.0), not MIT. It is permissive, permits commercial and derivative use, requires retention of notices and license text in redistributed source and other non-object-code copies, and contains an object-code-only exception. No warranty is provided. Preserve the upstream license for vendored source and document the version in your SBOM. The example is original demonstration code; dependency licensing remains separate. [8]</p></section>
+<section id="trace"><h2>11. Requirements-to-verification matrix</h2><div class="scroll"><table><thead><tr><th>Proposed requirement</th><th>Verification</th><th>State</th></tr></thead><tbody><tr><td>ICL-DOM-01: reject empty, reversed or out-of-domain intervals</td><td>Boundary and negative cases</td><td>Demonstrated, not exhaustive</td></tr><tr><td>ICL-SET-02: union and complement agree with discrete oracle</td><td>2,025 pairs, 18,225 point checks</td><td>Demonstrated on small domain</td></tr><tr><td>ICL-CAP-03: no partial output when segment capacity is exceeded</td><td>Two segments into one slot; old range retained</td><td>Demonstrated</td></tr><tr><td>ICL-COUNT-04: duplicates and zero semantics explicit</td><td>Overlap and zero tests; manifest deduplication needed</td><td>Library semantics tested; policy open</td></tr><tr><td>ICL-RT-05: no heap use in runtime lookup and bounded target time</td><td>Instrument target, review generated assembly, WCET analysis</td><td>Open</td></tr><tr><td>ICL-TRACE-06: each claimed interval linked to verified test evidence</td><td>Manifest schema, source hashes, tamper and stale-evidence tests</td><td>Open</td></tr></tbody></table></div><p>Before approving the design, add tests for empty input, exactly N and N+1 segments, extreme fragmentation, full-width endpoint cases, adjacent and nested intervals, evidence order, arithmetic overflow, overlapping owners, corrupted serialized tables, deterministic artifact hashes and independent target lookup. Set a maximum number of manifest intervals and a host resource budget. Record version, toolchain, source manifest digest, test artifacts and result in a reproducible report.</p><div class="note"><strong>Recommendation:</strong> Start with host-side register-range and simulation-coverage audits. Use the standard library and a fixed table for small runtime lookups; add ICL only where the host algebra earns its complexity. Never confuse compact representation of coverage with proof that testing was sufficient.</div></section>
+<section id="references"><h2>12. Primary references</h2><p>Reviewed November 30, 2026. Documentation versions are identified where available; the actual compilation used the installed 1.83 headers, not a freshly downloaded release.</p><ol>
+<li><a href="https://www.boost.org/doc/libs/latest/libs/icl/doc/html/index.html">Boost.ICL official manual</a> — semantics, examples and combining styles.</li>
+<li><a href="https://www.boost.org/library/develop/icl/">Boost library catalog: ICL</a> — upstream description and author.</li>
+<li><a href="https://www.boost.org/doc/libs/latest/libs/icl/doc/html/boost_icl/interface.html">ICL interface</a> — discrete and continuous intervals, static and dynamic bounds.</li>
+<li><a href="https://www.boost.org/doc/libs/1_77_0/libs/icl/doc/html/header/boost/icl/interval_map_hpp.html">Official interval_map header synopsis</a> — default combiner and allocator.</li>
+<li><a href="https://github.com/boostorg/icl/issues/22">Upstream issue #22</a> — observed zero-value absorption.</li>
+<li><a href="https://www.boost.org/doc/libs/1_86_0/libs/icl/doc/html/index.html">Boost 1.86 manual introduction</a> — documented industrial origins.</li>
+<li><a href="https://github.com/The-OpenROAD-Project/OpenROAD/issues/7100">OpenROAD issue #7100</a> — external runtime profiling evidence, April 11, 2025.</li>
+<li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a> — full legal text.</li>
+<li><a href="https://www.boost.org/doc/libs/1_65_1/libs/icl/doc/html/boost_icl/examples/static_interval.html">Official static interval example</a> — configuration considerations.</li>
+</ol></section></main><footer>Daily Library Deep Dive · 2026-11-30 · Original engineering demonstration; not a qualified flight or safety-critical component. Offline-readable article; external references require connectivity.</footer></body></html>
