@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Boost.Graph, canonical dependency ordering, and exhaustive four-vertex verification."><title>Boost.Graph — Valid order is not canonical order | 2026-12-05</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--panel:#fff;--ink:#172638;--muted:#485d70;--accent:#075e70;--line:#c9d6e0;--code:#142636;--codeink:#eef7fc;--soft:#e5f2f4}*{box-sizing:border-box}html{scroll-padding-top:1rem}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{background:#142636;color:#f4fbff;padding:3.5rem max(1.2rem,calc((100% - 1040px)/2)) 2.7rem}header p{max-width:72ch;color:#d2e5ed}h1{font-size:clamp(2rem,5.5vw,3.5rem);line-height:1.12;letter-spacing:-.035em;margin:.4rem 0 1rem}h2{font-size:1.55rem;line-height:1.3;margin:0 0 1rem}h3{line-height:1.35;font-size:1.15rem}p,li{max-width:80ch}a{color:var(--accent);text-underline-offset:.15em;overflow-wrap:anywhere}a:focus-visible{outline:3px solid #db862b;outline-offset:3px}header .kicker{font-size:.83rem;letter-spacing:.11em;text-transform:uppercase;font-weight:700}main{max-width:1080px;margin:auto;padding:1.3rem}nav,section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:clamp(1rem,3vw,2rem);margin:0 0 1.2rem}nav ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.3rem 1.4rem;padding-left:1.5rem}nav li{list-style:none}.eyebrow{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:.75rem;margin:1.1rem 0}.stat{border:1px solid var(--line);border-radius:8px;padding:1rem}.stat strong{display:block;font-size:1.8rem;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--accent)}.stat span{font-size:.9rem;color:var(--muted)}.callout{border-left:4px solid var(--accent);background:var(--soft);padding:.8rem 1rem;margin:1.2rem 0}pre{background:var(--code);color:var(--codeink);padding:1rem;border-radius:8px;overflow:auto;font-size:.82rem;line-height:1.55;tab-size:4}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}pre code{font-size:inherit}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.94rem}th,td{text-align:left;border-bottom:1px solid var(--line);padding:.65rem .65rem;vertical-align:top}th{background:var(--soft)}caption{text-align:left;font-weight:700;margin:.5rem 0}figure{margin:1.2rem 0}figcaption{font-size:.9rem;color:var(--muted)}svg{width:100%;max-width:700px;height:auto;display:block;margin:auto}footer{max-width:1080px;margin:auto;padding:0 1.3rem 2rem;color:var(--muted)}.skip{position:absolute;left:-10000px}.skip:focus{left:1rem;top:1rem;background:var(--panel);padding:.6rem;z-index:2}@media(prefers-color-scheme:dark){:root{--bg:#101b27;--panel:#172636;--ink:#e8f0f7;--muted:#b5c7d8;--accent:#91dbe7;--line:#40576a;--soft:#203d49}}@media print{body,section,nav{background:#fff;color:#111}header{background:#fff;color:#111;padding:1rem}header p{color:#333}pre{background:#eee;color:#111;white-space:pre-wrap;overflow-wrap:anywhere}section,nav{border:0;padding:.4rem}a{color:#111}h2{break-after:avoid}.stat strong{color:#111}}
+</style></head><body><a class="skip" href="#main">Skip to article</a><header><div class="kicker">Daily library deep dive / 2026-12-05 / C++20</div><h1>Boost.Graph<br>Valid order is not canonical order</h1><p>Deterministic dependency scheduling, cycle rejection, and an exhaustive four-vertex test of a bounded alternative. A host-side graph oracle for embedded systems and requirements-driven simulation.</p><p>Boost Software License 1.0 · tested against Boost 1.83.0 · technical review: author self-review, not independent qualification.</p></header><main id="main"><nav aria-label="Table of contents"><h2>Table of contents</h2><ol><li><a href="#summary">01 · Executive finding</a></li><li><a href="#library">02 · Library and semantics</a></li><li><a href="#case">03 · Two counterexamples</a></li><li><a href="#architecture">04 · Host/target boundary</a></li><li><a href="#algorithm">05 · Canonical algorithm</a></li><li><a href="#lab">06 · Complete C++20 lab</a></li><li><a href="#build">07 · Reproduce the build</a></li><li><a href="#evidence">08 · Verification evidence</a></li><li><a href="#integration">09 · Engineering integration</a></li><li><a href="#tradeoffs">10 · Alternatives and limitations</a></li><li><a href="#license">11 · License and dependency control</a></li><li><a href="#references">12 · Primary references</a></li></ol></nav>
+<section id="summary"><h2>01 · Executive finding</h2><p>Many systems require a dependency-respecting startup order. A topological sort guarantees that prerequisite vertices precede their dependents, but it does not choose a unique order when multiple vertices are eligible. That distinction matters for reproducible generated artifacts, active-object initialization, and deterministic simulation of dependency graphs.</p><div class="callout"><strong>Core result.</strong> Two graphs with identical edges inserted in different orders can produce different valid Boost.Graph topological schedules. A failed sort can also leave a partially filled output buffer. Neither behavior is a defect: the application needs its own canonicalization and failure-atomic publication contract.</div><div class="stats"><div class="stat"><strong>65,536</strong><span>four-vertex simple directed graphs, including loops</span></div><div class="stat"><strong>543</strong><span>acyclic graphs</span></div><div class="stat"><strong>61</strong><span>DAGs with different schedules after reversing insertion</span></div><div class="stat"><strong>10,284</strong><span>cyclic graphs with nonempty partial output in at least one run</span></div></div><p>All tested graphs agreed with an independent exhaustive permutation oracle. Use Boost.Graph on the host, and publish only checked canonical schedules to the target. This article covers a different library from Boost.ICL, which represents intervals rather than graph dependencies. The repository directory contained 47 prior entries; no Boost.Graph deep dive was listed.</p></section>
+<section id="library"><h2>02 · Library and semantics</h2><p>Boost.Graph separates graph representations, algorithm interfaces, property maps and traversal visitors. An <code>adjacency_list</code> with <code>vecS</code> vertex and out-edge selectors and <code>directedS</code> stores a directed graph. Vertex descriptors for this configuration are integer-like indexes, not durable application identifiers. Removing a vertex can change other descriptors. Store a stable requirement or task ID in a separate mapping.</p><p><code>topological_sort</code> uses depth-first traversal and has O(V+E) graph complexity. With a back inserter it writes finish-order vertices, which is reverse topological order; reverse the sequence before using it for prerequisite-first execution. A back edge causes <code>boost::not_a_dag</code>. The documentation requires abandoning results on failure [1, 2]. The default graph and scratch storage use dynamic containers; an array-backed output alone does not make the library operation allocation-free.</p><p>Graph orientation is part of the schema: here an edge u → v means u must finish before v. A requirements trace relation such as “verified by” is not automatically a scheduling prerequisite. A hierarchical state machine's transition graph may legitimately contain cycles; only the explicitly acyclic initialization/dependency relation should be sorted.</p></section>
+<section id="case"><h2>03 · Two counterexamples</h2><figure><svg viewBox="0 0 520 205" role="img" aria-labelledby="graph-title graph-desc"><title id="graph-title">A graph with two dependent tasks and an isolated task</title><desc id="graph-desc">Vertex zero points to vertices one and two. Vertex three is isolated. Several execution orders are valid.</desc><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#007b86"/></marker></defs><g fill="none" stroke="#007b86" stroke-width="3" marker-end="url(#arrow)"><path d="M161 95 L306 48"/><path d="M161 105 L306 152"/></g><g fill="#e5f2f4" stroke="#007b86" stroke-width="2"><rect x="48" y="77" width="110" height="45" rx="8"/><rect x="315" y="22" width="120" height="45" rx="8"/><rect x="315" y="132" width="120" height="45" rx="8"/><rect x="48" y="153" width="110" height="38" rx="8"/></g><g font-family="system-ui" font-size="15" font-weight="600" fill="#142636" text-anchor="middle"><text x="103" y="104">0 · Init</text><text x="375" y="50">1 · Task A</text><text x="375" y="160">2 · Task B</text><text x="103" y="177">3 · Free</text></g></svg><figcaption>Edges 0→1 and 0→2. Vertex 3 has no dependencies. Both tasks 1 and 2 must follow 0; their relative order is otherwise unspecified.</figcaption></figure><div class="tablewrap"><table><caption>Measured output with Boost 1.83.0</caption><thead><tr><th scope="col">Method</th><th scope="col">Prerequisite-first order</th></tr></thead><tbody><tr><td>Insert 0→1 then 0→2</td><td><code>3 0 2 1</code></td></tr><tr><td>Insert 0→2 then 0→1</td><td><code>3 0 1 2</code></td></tr><tr><td>Smallest eligible stable ID</td><td><code>0 1 2 3</code></td></tr></tbody></table></div><p>These orders are all correct. The first two were printed by the lab; the third follows the tested canonical algorithm. A graph with an isolated vertex plus a separate directed cycle illustrates the other problem: traversal may finish the isolated vertex before detecting the cycle. Therefore an output iterator that writes directly into a live startup table is unsafe. The exhaustive lab counted nonempty scratch output on 10,284 of 64,993 cyclic inputs, for at least one insertion order.</p></section>
+<section id="architecture"><h2>04 · Host/target boundary</h2><p>Place graph parsing and analysis outside the critical embedded execution path. Maintain immutable input, stable identifiers, and explicit edge kinds. The generator validates the complete graph, derives a deterministic schedule, validates the schedule against the input, and publishes it only if all checks pass.</p><figure><svg viewBox="0 0 540 360" role="img" aria-labelledby="flow-title flow-desc"><title id="flow-title">Host to target generation pipeline</title><desc id="flow-desc">Validated manifest flows through Boost.Graph and a canonical sort, then into an independently checked candidate. Success publishes a fixed schedule; failure leaves the previous artifact intact.</desc><defs><marker id="arr2" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#007b86"/></marker></defs><g fill="#e5f2f4" stroke="#007b86" stroke-width="2"><rect x="115" y="10" width="310" height="44" rx="8"/><rect x="115" y="80" width="310" height="44" rx="8"/><rect x="115" y="150" width="310" height="44" rx="8"/><rect x="115" y="220" width="310" height="44" rx="8"/><rect x="15" y="303" width="245" height="44" rx="8"/><rect x="280" y="303" width="245" height="44" rx="8"/></g><g fill="none" stroke="#007b86" stroke-width="2" marker-end="url(#arr2)"><path d="M270 54 V77"/><path d="M270 124 V147"/><path d="M270 194 V217"/><path d="M270 264 V280 H137 V300"/><path d="M270 264 V280 H402 V300"/></g><g font-family="system-ui" font-size="14" fill="#142636" text-anchor="middle"><text x="270" y="37">Manifest / stable IDs</text><text x="270" y="107">Host BGL cycle / topology check</text><text x="270" y="177">Canonical candidate</text><text x="270" y="247">Independent validation</text><text x="137" y="330">Pass: publish fixed array</text><text x="402" y="330">Fail: preserve prior artifact</text></g></svg><figcaption>Proposed build pipeline, not a deployed RISCue integration. Artifact publication also requires freshness checks: an old valid output must never be accepted as current after a failed regeneration.</figcaption></figure><p>For a production generator, write a temporary file and atomically replace the destination where supported; ensure build failure is propagated, and tie every output to a manifest digest and generator version. File replacement atomicity is not power-loss durability. The tested routine guarantees only failure-atomic assignment of the in-memory order for a single caller, not synchronization or filesystem semantics.</p></section>
+<section id="algorithm"><h2>05 · Canonical algorithm</h2><p>The alternative is a fixed-size implementation of Kahn's algorithm. Compute all in-degrees, repeatedly select the smallest unused zero-in-degree vertex, remove its outgoing edges, and commit the candidate after every vertex has been selected. If no candidate exists before completion, reject the graph. For fixed four-vertex matrices, counters cannot exceed four and each edge contributes exactly one decrement. Decrementing an unsigned zero cannot occur: an unremoved edge was counted during initialization and can be removed only once. Selecting the smallest available ID gives the lexicographically smallest valid order by induction: every valid continuation must begin with a currently eligible vertex, and removing any eligible vertex of a DAG leaves a DAG.</p><p>Time is O(V²), including in-degree computation and scanning each adjacency row; the matrix occupies O(V²) storage and the scratch order, flags and in-degrees O(V). This is appropriate for small fixed domains. Larger graphs can use adjacency lists and a min-heap with O(E+V log V) time, but storage capacity and allocation must then be separately designed and tested.</p><p>The input is a simple directed graph with a boolean matrix, so repeated edges are collapsed. Real manifests must specify whether duplicates are rejected or canonicalized, validate IDs before indexing, and preserve relationship provenance separately. Do not copy the four-vertex mask enumeration into a production-size graph: it grows exponentially and relies on a 32-bit mask.</p></section>
+<section id="lab"><h2>06 · Complete C++20 lab</h2><p>Save the complete listing as <code>main.cpp</code>. The lab exercises every 4×4 binary adjacency matrix, including self-loops. It checks the bounded implementation against lexicographically enumerated permutations and checks Boost's two insertion-order variants for cycle agreement and valid edge ordering. Release-mode checks use <code>abort</code>, not assertions disabled by NDEBUG. This is an original demonstration.</p><pre tabindex="0"><code>#include &lt;boost/graph/adjacency_list.hpp&gt;
+#include &lt;boost/graph/topological_sort.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdlib&gt;
+#include &lt;iostream&gt;
+#include &lt;iterator&gt;
+#include &lt;vector&gt;
+
+constexpr unsigned N = 4;
+using Matrix = std::array&lt;std::array&lt;bool, N&gt;, N&gt;;
+using Order = std::array&lt;unsigned, N&gt;;
+using Graph = boost::adjacency_list&lt;boost::vecS, boost::vecS,
+                                    boost::directedS&gt;;
+
+// Stable IDs are already mapped to 0..N-1 in ascending order.
+// Commit only a complete schedule. No allocation in this routine.
+bool canonical(const Matrix&amp; m, Order&amp; out) noexcept {
+    std::array&lt;unsigned, N&gt; indegree{};
+    std::array&lt;bool, N&gt; used{};
+    Order next{};
+    for (unsigned u = 0; u &lt; N; ++u)
+        for (unsigned v = 0; v &lt; N; ++v)
+            indegree[v] += m[u][v];
+    for (unsigned i = 0; i &lt; N; ++i) {
+        unsigned u = 0;
+        while (u &lt; N &amp;&amp; (used[u] || indegree[u] != 0)) ++u;
+        if (u == N) return false;
+        next[i] = u;
+        used[u] = true;
+        for (unsigned v = 0; v &lt; N; ++v)
+            if (m[u][v]) --indegree[v];
+    }
+    out = next;
+    return true;
+}
+
+bool valid(const Matrix&amp; m, const Order&amp; order) {
+    std::array&lt;unsigned, N&gt; pos{};
+    std::array&lt;bool, N&gt; seen{};
+    for (unsigned i = 0; i &lt; N; ++i) {
+        const auto v = order[i];
+        if (v &gt;= N || seen[v]) return false;
+        seen[v] = true;
+        pos[v] = i;
+    }
+    for (unsigned u = 0; u &lt; N; ++u)
+        for (unsigned v = 0; v &lt; N; ++v)
+            if (m[u][v] &amp;&amp; pos[u] &gt;= pos[v]) return false;
+    return true;
+}
+
+bool brute(const Matrix&amp; m, Order&amp; out) {
+    Order p{0, 1, 2, 3};
+    do {
+        if (valid(m, p)) { out = p; return true; }
+    } while (std::next_permutation(p.begin(), p.end()));
+    return false;
+}
+
+Graph make_graph(const Matrix&amp; m, bool reverse) {
+    Graph g(N);
+    for (unsigned i = 0; i &lt; N*N; ++i) {
+        const unsigned k = reverse ? N*N-1-i : i;
+        if (m[k/N][k%N]) boost::add_edge(k/N, k%N, g);
+    }
+    return g;
+}
+
+bool bgl_order(Graph&amp; g, std::vector&lt;unsigned&gt;&amp; scratch) {
+    scratch.clear();
+    try {
+        boost::topological_sort(g, std::back_inserter(scratch));
+    } catch (const boost::not_a_dag&amp;) { return false; }
+    std::reverse(scratch.begin(), scratch.end());
+    return true;
+}
+
+void check(bool ok) { if (!ok) std::abort(); }
+int main() {
+    unsigned dags = 0, cycles = 0, differing = 0, partial = 0;
+    for (std::uint32_t mask = 0; mask &lt; (1u &lt;&lt; (N*N)); ++mask) {
+        Matrix m{};
+        for (unsigned k = 0; k &lt; N*N; ++k)
+            m[k/N][k%N] = ((mask &gt;&gt; k) &amp; 1u) != 0;
+        constexpr Order sentinel{99, 99, 99, 99};
+        Order expected = sentinel, actual = sentinel;
+        const bool ok = brute(m, expected);
+        check(canonical(m, actual) == ok &amp;&amp; actual == expected);
+        auto a = make_graph(m, false), b = make_graph(m, true);
+        std::vector&lt;unsigned&gt; x, y;
+        check(bgl_order(a, x) == ok &amp;&amp; bgl_order(b, y) == ok);
+        if (ok) {
+            ++dags;
+            check(x.size() == N &amp;&amp; y.size() == N);
+            Order ox{}, oy{};
+            std::copy(x.begin(), x.end(), ox.begin());
+            std::copy(y.begin(), y.end(), oy.begin());
+            check(valid(m, ox) &amp;&amp; valid(m, oy));
+            differing += (x != y);
+        } else {
+            ++cycles;
+            partial += (!x.empty() || !y.empty());
+            check(actual == sentinel);
+        }
+    }
+    Matrix example{};
+    example[0][1] = example[0][2] = true;
+    auto a = make_graph(example, false), b = make_graph(example, true);
+    std::vector&lt;unsigned&gt; x, y;
+    check(bgl_order(a,x) &amp;&amp; bgl_order(b,y) &amp;&amp; x != y);
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; '\n'
+              &lt;&lt; "DAGs=" &lt;&lt; dags &lt;&lt; " cyclic=" &lt;&lt; cycles
+              &lt;&lt; " differing=" &lt;&lt; differing &lt;&lt; " partial=" &lt;&lt; partial &lt;&lt; '\n';
+    for (auto v : x) std::cout &lt;&lt; v &lt;&lt; ' ';
+    std::cout &lt;&lt; '\n';
+    for (auto v : y) std::cout &lt;&lt; v &lt;&lt; ' ';
+    std::cout &lt;&lt; '\n';
+}
+</code></pre><p>The scratch output of <code>bgl_order</code> is intentionally retained on failure to measure the documented partial-output hazard; a production caller must discard it. In the lab, no invalid scratch order is published. The canonical function's <code>noexcept</code> fixed-array implementation performs no dynamic allocation by inspection; this is not an allocator-instrumented result.</p></section>
+<section id="build"><h2>07 · Reproduce the build</h2><p>Save the following file next to the C++ listing as <code>CMakeLists.txt</code>. Use an installed Boost 1.83.0 config package; for example a pinned dependency distribution or toolchain manifest. This exact-version constraint documents the evidence baseline, not a recommendation to stay indefinitely on an older release. The algorithms used here are headers-only.</p><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(graph_lab LANGUAGES CXX)
+find_package(Boost 1.83.0 EXACT CONFIG REQUIRED)
+add_executable(graph_lab main.cpp)
+target_compile_features(graph_lab PRIVATE cxx_std_20)
+target_link_libraries(graph_lab PRIVATE Boost::headers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(graph_lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME graph_lab COMMAND graph_lab)
+</code></pre><pre tabindex="0"><code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build -V
+
+# Separate host sanitizer run (GCC or compatible Clang)
+g++ -std=c++20 -O1 -g -fsanitize=undefined \
+  -fno-sanitize-recover=all -Wall -Wextra -Wpedantic -Werror \
+  main.cpp -o ubsan
+./ubsan</code></pre><p>Windows users can configure a native Ninja build from a Visual Studio developer shell with a pinned Boost installation; the demonstrated sanitizer command is GCC-specific. If Boost::headers is unavailable, install a config package exporting that target instead of silently using arbitrary headers. MSVC was not tested. The test harness depends on exceptions, vectors and iostreams; it is host software. To qualify the target, split the canonical function into a standalone translation unit without Boost or iostreams.</p></section>
+<section id="evidence"><h2>08 · Verification evidence</h2><p>Executed on Linux x86-64, GCC 14.2.0, Boost 1.83.0, CMake 3.31.6 and Ninja 1.12.1. Release CTest passed 1/1; an independently compiled UBSan build also passed. Both produced the following counts:</p><pre tabindex="0"><code>Boost 1_83
+DAGs=543 cyclic=64993 differing=61 partial=10284
+3 0 2 1
+3 0 1 2</code></pre><div class="tablewrap"><table><caption>Requirements-to-verification matrix</caption><thead><tr><th scope="col">ID</th><th scope="col">Requirement</th><th scope="col">Evidence / status</th></tr></thead><tbody><tr><td>G-01</td><td>Accept precisely the acyclic inputs in the four-vertex domain.</td><td>65,536 matrices compared to permutation oracle; pass.</td></tr><tr><td>G-02</td><td>Produce the lexicographically smallest valid order.</td><td>All 543 DAGs compared to first valid permutation; pass.</td></tr><tr><td>G-03</td><td>Reject cycles, including self-loops.</td><td>64,993 cyclic cases; pass.</td></tr><tr><td>G-04</td><td>Preserve previous output on rejection.</td><td>Sentinel preserved for every cyclic input; pass.</td></tr><tr><td>G-05</td><td>Check graph traversal independently of canonical order.</td><td>131,072 BGL sort calls in the exhaustive loop, plus two example calls; cycle/edge checks pass.</td></tr><tr><td>G-06</td><td>Detect order instability across graph construction.</td><td>61 DAGs differed; hazard reproduced.</td></tr><tr><td>G-07</td><td>Detect partial output on failure.</td><td>10,284 cyclic inputs produced nonempty scratch in at least one run; hazard reproduced.</td></tr><tr><td>G-08</td><td>No undefined behavior detected by UBSan.</td><td>Instrumented harness passed; not proof of absence.</td></tr><tr><td>G-09</td><td>No dynamic allocations on target.</td><td>Fixed routine by inspection only; instrumentation and target qualification open.</td></tr><tr><td>G-10</td><td>Generated file freshness and atomic publication.</td><td>Architecture proposal only; open.</td></tr></tbody></table></div><p>The exhaustive domain is tiny but complete for simple labeled digraphs on four vertices. It does not establish correctness for multigraphs, arbitrary graph sizes, malformed external identifiers, concurrent mutation, exception injection, or dynamic memory exhaustion. The brute oracle checks the same input matrix using a structurally different permutation algorithm. It shares the input decoding and edge-validity predicate with the BGL check, so it is not fully independent evidence against schema mistakes. No independent human reviewer was involved.</p></section>
+<section id="integration"><h2>09 · Engineering integration</h2><h3>Documented adoption</h3><p>CGAL's official BGL manual documents a real interoperability package that adapts geometric meshes and triangulations to BGL graph traits and property maps. Its examples demonstrate graph algorithms on mesh data [5, 6]. This is evidence of actual library integration, not evidence of CGAL using this exact topological-sort routine in production or of aerospace qualification.</p><h3>Proposed applications — not verified deployments</h3><div class="tablewrap"><table><thead><tr><th scope="col">Project</th><th scope="col">Application and boundary</th></tr></thead><tbody><tr><td>RISCue</td><td>Generate static startup order for active-object services; reject cyclic initialization dependencies before firmware compilation. Preserve priority and scheduling policy as separate constraints.</td></tr><tr><td>VeloSim / SharpHDL</td><td>Check combinational dependency graphs; reject genuine combinational cycles while treating registered feedback as a time boundary. Topological order alone does not resolve delta-cycle semantics.</td></tr><tr><td>VeloFormal</td><td>Verify that generated order is a permutation and respects all dependency edges; retain counterexamples and distinguish existence from a canonical order.</td></tr><tr><td>Requirements traceability</td><td>Validate acyclic decomposition or dependency relations; store stable IDs, versioned edges and evidence separately. Do not require every trace relation to be acyclic.</td></tr><tr><td>C# / .NET 10 Native AOT</td><td>Generate the same stable-ID mapping and verify schedules using arrays or spans; use explicitly defined ordinal comparison and serialization. No reflection, native interop, or runtime graph library is necessary for consuming the generated schedule. C# build not executed.</td></tr><tr><td>CMake / Ninja</td><td>Make the manifest and generator explicit dependencies of an add_custom_command OUTPUT. Generate in the build tree, propagate nonzero exit on invalid graphs, and treat the schedule as a derived artifact.</td></tr></tbody></table></div><p>For deterministic replay, hash the canonical input manifest and schedule; store their schema and generator versions with recorded events. A valid dependency order constrains execution, but replay also depends on event timestamps, concurrency, external input and tie-breaking among ready events. Do not infer replay equivalence from identical topological schedules.</p></section>
+<section id="tradeoffs"><h2>10 · Alternatives and limitations</h2><div class="tablewrap"><table><thead><tr><th scope="col">Approach</th><th scope="col">Strength</th><th scope="col">Tradeoff</th></tr></thead><tbody><tr><td>Boost.Graph DFS</td><td>Generic graph concepts, fast O(V+E) traversal, useful host oracle.</td><td>Noncanonical ordering, exception path, dynamic scratch and graph storage.</td></tr><tr><td>Fixed matrix + canonical Kahn</td><td>Simple bounded storage; no allocation in core by inspection; stable tie-break.</td><td>Quadratic matrix storage and scanning; limited diagnostics.</td></tr><tr><td>Adjacency lists + min-heap</td><td>Better scaling for sparse DAGs; canonical ordering.</td><td>More implementation complexity; fixed-capacity design needed on embedded targets.</td></tr><tr><td>Generated immutable schedule</td><td>Minimal runtime state, direct iteration.</td><td>Cannot adapt to runtime topology changes; stale-artifact protection needed.</td></tr></tbody></table></div><p>For four vertices, a plain fixed matrix is easy to inspect. For large host models, BGL is more flexible and its strongly connected components algorithm can help localize cycles. For real-time dynamic task dependencies, none of the demonstrations establishes a qualified runtime scheduler: perform target allocation interception, maximum stack and execution-time analysis, interruption/concurrency analysis, and fault-injection tests. Exceptions and RTTI stayed enabled for the host tests; no freestanding or Native AOT builds, benchmark, or WCET analysis were performed.</p></section>
+<section id="license"><h2>11 · License and dependency control</h2><p>Boost.Graph is distributed under Boost Software License 1.0 (SPDX BSL-1.0), not MIT. The license permits modification, redistribution and commercial use with preservation of the license and copyright notices for source distributions; its notice requirement exempts copies consisting solely of machine-executable object code. It disclaims warranty and liability [7]. Check the complete dependency inventory for any separately licensed components. CGAL is cited as adoption evidence, not added as a dependency; its own package license differs. The lab includes no copied library implementation code.</p><p>Pin the full Boost dependency baseline and toolchain, record package hashes or lockfiles, and rerun the exhaustive test on every upgrade. Do not infer stable traversal tie-breaking from the particular observed outputs of Boost 1.83.0. For production qualification retain compiler output, binaries, sanitizer logs and generated artifact digests in CI. This article embeds the original source, commands and observed results, but not the build binaries or full logs.</p></section>
+<section id="references"><h2>12 · Primary references</h2><ol><li><a href="https://www.boost.org/doc/libs/1_79_0/libs/graph/doc/topological_sort.html">Boost.Graph topological_sort reference (version 1.79)</a> — cycle exception and invalid result contract; tested version was 1.83.</li><li><a href="https://www.boost.org/latest/libs/graph/doc/html/graph/algorithms/topological_sort/topological_sort.html">Current Boost.Graph algorithm documentation</a> — reverse order and graph constraints.</li><li><a href="https://www.boost.org/latest/libs/graph/doc/html/graph/graph_classes/adjacency_list.html">Boost adjacency_list documentation</a> — storage selectors and descriptor invalidation.</li><li><a href="https://github.com/boostorg/graph/blob/develop/example/topo-sort2.cpp">Boost upstream topological-sort example</a> — prerequisite task graph and front insertion.</li><li><a href="https://doc.cgal.org/latest/BGL/index.html">CGAL BGL user manual</a> — real downstream integration and examples.</li><li><a href="https://doc.cgal.org/5.6.3/BGL/group__PkgBGLRef.html">CGAL versioned BGL reference</a> — adapted graph models and package license.</li><li><a href="https://github.com/boostorg/boost/blob/master/LICENSE_1_0.txt">Boost license text</a> — BSL-1.0.</li><li><a href="https://github.com/boostorg/graph">Boost.Graph source repository</a> — upstream implementation and dependency information.</li></ol><p>Sources consulted December 5, 2026. Versioned installed headers and the actual local executable supply the empirical evidence; references to the current documentation do not imply testing a current upstream release.</p></section></main><footer>Daily Library Deep Dive · December 5, 2026 · Self-contained HTML, no scripts or external styling. Engineering experiment, not safety certification.</footer></body></html>
