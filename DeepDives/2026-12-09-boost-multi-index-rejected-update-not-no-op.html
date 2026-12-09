@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Boost.MultiIndex — A Rejected Update Is Not a No-op | December 9, 2026</title>
+<style>
+:root{color-scheme:light dark;--paper:#f7f7f2;--panel:#fff;--ink:#172b36;--muted:#465b66;--line:#cad5d6;--accent:#006b62;--warn:#8a3c14;--code:#112832;--codeink:#edf6f7}
+@media(prefers-color-scheme:dark){:root{--paper:#101d24;--panel:#172a33;--ink:#f0f5f3;--muted:#bac9ce;--line:#3e555f;--accent:#79dac7;--warn:#ffb685}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1.04rem/1.65 system-ui,-apple-system,Segoe UI,sans-serif}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.skip{position:absolute;left:-9999px}.skip:focus{left:1rem;top:1rem;background:var(--panel);padding:1rem;z-index:2}header{background:#142f3b;color:#f3faf8;border-bottom:6px solid #43b7a2;padding:clamp(2rem,6vw,5rem) max(1.25rem,calc((100vw - 1130px)/2))}header p{max-width:66ch;color:#d5e5e5}h1{font-size:clamp(2rem,5.5vw,4.2rem);line-height:1.05;letter-spacing:-.045em;margin:.6rem 0 1.2rem;max-width:21ch}h2{font-size:clamp(1.45rem,3vw,2.15rem);line-height:1.2;letter-spacing:-.025em;margin:0 0 1.1rem}h3{font-size:1.15rem;margin:1.6rem 0 .5rem}.eyebrow{font-size:.77rem;font-weight:750;letter-spacing:.15em;text-transform:uppercase}.wrap{max-width:1170px;margin:auto;padding:2rem 1.25rem;display:grid;grid-template-columns:230px minmax(0,1fr);gap:2.5rem}nav{align-self:start;position:sticky;top:1rem;border-left:2px solid var(--line);padding-left:1rem;font-size:.88rem}nav ol{padding-left:1.2rem}nav li{margin:.45rem 0}main{min-width:0}section{padding:1.9rem 0;border-bottom:1px solid var(--line);scroll-margin-top:1rem}p{max-width:77ch}pre{overflow:auto;background:var(--code);color:var(--codeink);padding:1.15rem;border-radius:8px;font-size:.83rem;line-height:1.55;tab-size:4}code{font-family:ui-monospace,Consolas,monospace;font-size:.9em}pre code{font-size:inherit}.metrics,.views{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:.75rem}.metric,.view{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:1rem}.metric strong{font-size:2rem;display:block;color:var(--accent);line-height:1.2}.note{border-left:4px solid var(--accent);padding:.8rem 1rem;background:var(--panel);margin:1.1rem 0}.warning{border-left-color:var(--warn)}.warning strong{color:var(--warn)}.table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.91rem}th,td{text-align:left;vertical-align:top;padding:.7rem;border-bottom:1px solid var(--line)}th{background:var(--panel)}caption{text-align:left;font-weight:650;margin-bottom:.5rem}figure{margin:1.4rem 0}figcaption,.small{font-size:.86rem;color:var(--muted)}.record{padding:1rem;background:var(--panel);border:2px solid var(--accent);border-radius:8px;text-align:center;font-weight:700}.arrow{text-align:center;color:var(--muted);padding:.35rem}.bar{display:flex;height:1rem;border-radius:5px;overflow:hidden;border:1px solid var(--line)}.bar span:first-child{background:#168675}.bar span:last-child{background:#b75c35}.label{font-weight:650;font-size:.91rem}footer{max-width:1130px;margin:auto;padding:1.5rem;color:var(--muted);font-size:.9rem}@media(max-width:800px){.wrap{display:block}nav{position:static;margin-bottom:1rem}nav ol{columns:2;column-gap:1.5rem}}@media(max-width:450px){nav ol{columns:1}}@media print{body{background:white;color:black;font-size:10pt}header{background:white;color:black;padding:1rem;border-bottom:2px solid black}header p{color:black}.wrap{display:block;padding:0}nav{position:static}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;color:black}section{break-inside:auto}a{color:black}.metric,.view,.note{background:white;color:black}}
+</style></head><body><a class="skip" href="#main">Skip to article</a>
+<header><div class="eyebrow">Library deep dive / 09 December 2026</div><h1>A rejected update is not a no-op.</h1><p><strong>Boost.MultiIndex</strong> · C++20 · In-memory indexing · Deterministic scheduling</p><p>One collection, many access paths. The surprising part is not the lookup speed; it is what happens when a mutation violates a second index.</p><p class="eyebrow">Tested with Boost 1.83 · Boost Software License 1.0</p></header>
+<div class="wrap"><nav aria-label="Table of contents"><strong>In this article</strong><ol><li><a href="#why">Why multiple indices?</a></li><li><a href="#model">One record, four views</a></li><li><a href="#hazard">Rejected updates can delete records</a></li><li><a href="#safe">Design an explicit update contract</a></li><li><a href="#lab">Bounded verification experiment</a></li><li><a href="#build">Reproduce with CMake and Ninja</a></li><li><a href="#cost">Performance and memory tradeoffs</a></li><li><a href="#adoption">Actual adoption and proposed applications</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#qual">Qualification and next steps</a></li><li><a href="#refs">Primary references</a></li></ol></nav><main id="main">
+<section id="why"><h2>01 / Why multiple indices?</h2><p>A timer calendar, a job registry, or a requirements database often needs several simultaneous ways to locate the same record. A conventional implementation might maintain a map by ID, a map by assigned resource and a priority queue by deadline. Every insertion, erase and update must synchronize them. Boost.MultiIndex provides a single container whose compile-time index specification maintains those access paths together [1–5].</p><p>It supports ordered, hashed, sequenced, random-access and ranked index families. A unique index imposes a constraint; a non-unique index groups or orders without imposing uniqueness. Adding an index changes the cost and semantics of writes, not just reads. Unlike a database, it supplies neither durable transactions nor crash recovery nor automatic writer synchronization.</p><div class="note"><strong>Practical takeaway:</strong> centralize index integrity, but specify record preservation independently. A consistent collection can still have lost an important record.</div></section>
+<section id="model"><h2>02 / One record, four views</h2><figure><div class="record">Job { id, slot, tick }</div><div class="arrow" aria-hidden="true">↓ &nbsp; one logical record, four index views &nbsp; ↓</div><div class="views"><div class="view"><strong>ById</strong><br>Unique identity</div><div class="view"><strong>BySlot</strong><br>Exclusive resource</div><div class="view"><strong>ByTime</strong><br>Ordered (tick, id)</div><div class="view"><strong>ByArrival</strong><br>Insertion sequence</div></div><figcaption>Conceptual architecture, not a memory layout. Ordered time uses a composite key to make simultaneous deadlines unambiguous. Arrival order intentionally differs from deadline order.</figcaption></figure><p>The example starts with job 2 inserted before job 1. Both have tick 10, so the time index visits job 1 before job 2 while the arrival index visits job 2 before job 1. An explicit ID tie-break makes deadline iteration canonical for a fixed record set; it does not establish causal replay or guarantee an ID allocation policy is deterministic.</p><p>Tags select an index at compile time; member extractors access keys without duplicating the entire record. Index iterators expose const values. Updates are mediated by the container so the ordering and uniqueness constraints can be reestablished. Do not circumvent this by mutating keys through external pointers or mutable members.</p></section>
+<section id="hazard"><h2>03 / Rejected updates can delete records</h2><p>Suppose job 1 owns slot 0 and job 2 owns slot 1. A request to reassign job 1 to slot 1 must fail. Three APIs can produce the same Boolean result but different postconditions [2–4].</p><div class="table-scroll"><table><caption>Observed collision outcomes for the two-job fixture</caption><thead><tr><th>Operation</th><th>Return</th><th>Job 1 afterwards</th><th>Size</th></tr></thead><tbody><tr><td><code>replace</code></td><td>false</td><td>Original retained</td><td>2</td></tr><tr><td><code>modify</code></td><td>false</td><td>Erased</td><td>1</td></tr><tr><td><code>modify</code> with restoring callback</td><td>false</td><td>Original retained</td><td>2</td></tr></tbody></table></div><div class="note warning"><strong>Never use an iterator after a failed plain modify.</strong> The element may no longer exist. A throwing modifier also erased the record in the tested version. The rollback overload has conditional guarantees: a throwing callback or a restoration that fails the constraints can still result in erasure. Do not call back into the container from the restoration callback.</div><p>This is documented behavior, not a bug. An in-place modifier need not preserve enough old state to undo arbitrary changes. A replacement value gives the implementation a way to check a candidate without committing an unacceptable mutation. External side effects of user functions are not rolled back by either API.</p></section>
+<section id="safe"><h2>04 / Design an explicit update contract</h2><p>For registries where failed mutation must preserve a record, prefer a staged replacement of a value-type record. In a single-writer context, find by immutable identity, build a candidate, validate domain constraints, then request replacement. The type below deliberately keeps the ID unchanged. Treat a returned conflict as a normal domain outcome, not a missing record.</p><pre><code>enum class Update { Applied, Missing, Conflict };
+
+Update reschedule(Jobs&amp; jobs, int id, int slot, int tick) {
+    auto&amp; byId = jobs.get&lt;ById&gt;();
+    auto it = byId.find(id);
+    if (it == byId.end()) return Update::Missing;
+    const Job candidate{id, slot, tick};
+    return byId.replace(it, candidate)
+        ? Update::Applied : Update::Conflict;
+}</code></pre><p class="small">Illustrative wrapper, not separately compiled. The replacement primitive and its postconditions are exercised in the complete lab below.</p><p>Specify ID immutability, permitted slot and tick ranges, overflow policy, one writer or a lock spanning the entire read/validate/write operation, and exception behavior. A precheck alone is not sufficient if concurrent writers can change the collection. Reserve explicit exception handling for unexpected infrastructure failures; do not claim the enum covers allocation or arbitrary throwing user code.</p></section>
+<section id="lab"><h2>05 / Bounded verification experiment</h2><div class="metrics"><div class="metric"><strong>96</strong>Distinct update scenarios</div><div class="metric"><strong>288</strong>Update calls per build</div><div class="metric"><strong>1,160</strong>Full-index comparisons per build</div><div class="metric"><strong>24</strong>Unexpected-for-naive-callers erasures</div></div><p>All 12 ordered assignments of two different slots from {0,1,2,3} were crossed with two target identities and four candidate slots. Each candidate moves the deadline from 10 to 9. Each of the three APIs receives a fresh fixture. There are 24 conflicts and 72 successes per mode. An independent vector model applies the expected record-level semantics and sorts three copies by the specified keys; the fourth comparison checks arrival order directly. Equality compares all record fields, not merely counts. Two additional cases test an insertion via the arrival view that violates slot uniqueness, and a throwing plain modifier. These account for the remaining eight comparisons.</p><figure><div class="label">Per API: 72 accepted / 24 conflicting updates</div><div class="bar" role="img" aria-label="75 percent accepted and 25 percent rejected"><span style="width:75%"></span><span style="width:25%"></span></div><figcaption>Identical acceptance rates; distinct record-survival semantics. The 24 erasures are exactly the conflicting plain modify calls, not additional failures.</figcaption></figure><h3>Complete regression harness — main.cpp</h3><pre tabindex="0"><code>#include &lt;boost/multi_index_container.hpp&gt;
+#include &lt;boost/multi_index/composite_key.hpp&gt;
+#include &lt;boost/multi_index/member.hpp&gt;
+#include &lt;boost/multi_index/ordered_index.hpp&gt;
+#include &lt;boost/multi_index/sequenced_index.hpp&gt;
+#include &lt;boost/multi_index/tag.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;tuple&gt;
+#include &lt;vector&gt;
+namespace mi = boost::multi_index;
+struct Job {
+    int id, slot, tick;
+    bool operator==(const Job&amp;) const = default;
+};
+struct ById {}; struct BySlot {}; struct ByTime {}; struct ByArrival {};
+using Jobs = mi::multi_index_container&lt;Job, mi::indexed_by&lt;
+    mi::ordered_unique&lt;mi::tag&lt;ById&gt;, mi::member&lt;Job,int,&amp;Job::id&gt;&gt;,
+    mi::ordered_unique&lt;mi::tag&lt;BySlot&gt;, mi::member&lt;Job,int,&amp;Job::slot&gt;&gt;,
+    mi::ordered_unique&lt;mi::tag&lt;ByTime&gt;, mi::composite_key&lt;Job,
+        mi::member&lt;Job,int,&amp;Job::tick&gt;, mi::member&lt;Job,int,&amp;Job::id&gt;&gt;&gt;,
+    mi::sequenced&lt;mi::tag&lt;ByArrival&gt;&gt;&gt;&gt;;
+void require(bool ok) { if (!ok) throw std::runtime_error("check failed"); }
+Jobs initial(int a, int b) {
+    Jobs jobs;
+    require(jobs.insert({2,b,10}).second);
+    require(jobs.insert({1,a,10}).second);
+    return jobs;
+}
+template&lt;class Index, class Less&gt;
+void check_sorted(const Index&amp; index, std::vector&lt;Job&gt; expected, Less less) {
+    std::sort(expected.begin(), expected.end(), less);
+    require(std::vector&lt;Job&gt;(index.begin(), index.end()) == expected);
+}
+void check(const Jobs&amp; jobs, const std::vector&lt;Job&gt;&amp; arrival) {
+    check_sorted(jobs.get&lt;ById&gt;(), arrival, [](Job a, Job b){return a.id &lt; b.id;});
+    check_sorted(jobs.get&lt;BySlot&gt;(), arrival, [](Job a, Job b){return a.slot &lt; b.slot;});
+    check_sorted(jobs.get&lt;ByTime&gt;(), arrival, [](Job a, Job b){
+        return std::tie(a.tick,a.id) &lt; std::tie(b.tick,b.id);
+    });
+    const auto&amp; seq = jobs.get&lt;ByArrival&gt;();
+    require(std::vector&lt;Job&gt;(seq.begin(),seq.end()) == arrival);
+}
+enum class Mode { Replace, Modify, Rollback };
+int main() {
+    int trials=0, conflicts=0, erased=0;
+    for (int a=0;a&lt;4;++a) for (int b=0;b&lt;4;++b) {
+        if (a==b) continue;
+        for (int id=1;id&lt;=2;++id) for (int slot=0;slot&lt;4;++slot) {
+            bool collision = slot == (id==1 ? b : a);
+            ++trials; conflicts += collision;
+            for (Mode mode : {Mode::Replace,Mode::Modify,Mode::Rollback}) {
+                auto jobs=initial(a,b);
+                std::vector&lt;Job&gt; expected{{2,b,10},{1,a,10}};
+                auto&amp; ids=jobs.get&lt;ById&gt;();
+                auto it=ids.find(id);
+                require(it!=ids.end());
+                const Job old=*it, next{id,slot,9};
+                bool ok=false;
+                if (mode==Mode::Replace) ok=ids.replace(it,next);
+                else if (mode==Mode::Modify)
+                    ok=ids.modify(it,[&amp;](Job&amp; j) noexcept {j=next;});
+                else ok=ids.modify(it,[&amp;](Job&amp; j) noexcept {j=next;},
+                                        [&amp;](Job&amp; j) noexcept {j=old;});
+                require(ok == !collision);
+                if (ok) expected[id==1 ? 1 : 0]=next;
+                else if (mode==Mode::Modify) {
+                    expected={expected[id==1 ? 0 : 1]};
+                    ++erased;
+                }
+                check(jobs,expected);
+            }
+        }
+    }
+    auto jobs=initial(0,1);
+    require(!jobs.get&lt;ByArrival&gt;().push_back({3,1,8}).second);
+    check(jobs,{{2,1,10},{1,0,10}});
+    auto&amp; ids=jobs.get&lt;ById&gt;();
+    bool threw=false;
+    try { ids.modify(ids.find(1),[](Job&amp; j){j.tick=99; throw 7;}); }
+    catch (int e) { require(e==7); threw=true; }
+    require(threw);
+    check(jobs,{{2,1,10}});
+    require(trials==96 &amp;&amp; conflicts==24 &amp;&amp; erased==24);
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; "\n"
+              &lt;&lt; "scenarios=" &lt;&lt; trials &lt;&lt; " updates=" &lt;&lt; trials*3
+              &lt;&lt; " conflicts_per_mode=" &lt;&lt; conflicts &lt;&lt; " erased=" &lt;&lt; erased
+              &lt;&lt; " index_comparisons=" &lt;&lt; (trials*3+2)*4 &lt;&lt; '\n'
+              &lt;&lt; "cross-index insert rejection and throwing modifier: PASS\n";
+}</code></pre><h3>Observed results</h3><pre><code>Boost 1_83
+scenarios=96 updates=288 conflicts_per_mode=24 erased=24 index_comparisons=1160
+cross-index insert rejection and throwing modifier: PASS</code></pre><p>Release and UBSan Debug produced identical reported counts. Each CTest invocation reported 1/1 passed. GCC 14.2.0 (Debian), Boost 1.83 headers, CMake 3.31.6, Ninja 1.12.1. Warnings were errors on the final builds; the first optimized build emitted an array-bounds diagnostic in the oracle's vector erase path. The oracle was rewritten to select the remaining element directly, not by disabling the diagnostic. The lab uses checks that remain active under NDEBUG. No claim of exhaustive container behavior is made outside the stated finite domain.</p></section>
+<section id="build"><h2>06 / Reproduce with CMake and Ninja</h2><p>Install a Boost distribution with its CMake config files (for example the Boost development headers on a suitable Linux distribution, or vcpkg's boost-multi-index with its toolchain). MultiIndex is header-only; no compiled MultiIndex library is needed. The lab requests at least 1.83, not an exact pin. For reproducibility pin the distribution or package-manager lockfile, compiler and standard library. The commands below were run locally.</p><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(multi_index_lab LANGUAGES CXX)
+find_package(Boost 1.83 CONFIG REQUIRED)
+add_executable(lab main.cpp)
+target_compile_features(lab PRIVATE cxx_std_20)
+target_link_libraries(lab PRIVATE Boost::headers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+option(LAB_UBSAN "Enable undefined behavior sanitizer" OFF)
+if(LAB_UBSAN AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+  target_link_options(lab PRIVATE -fsanitize=undefined)
+endif()
+enable_testing()
+add_test(NAME multi_index_contract COMMAND lab)</code></pre><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release --output-on-failure
+./release/lab
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DLAB_UBSAN=ON
+cmake --build debug
+ctest --test-dir debug --output-on-failure
+./debug/lab</code></pre><p>On Windows use the corresponding executable path and a configured C++ toolchain. Sanitizer availability varies. The actual build used GNU C++20 mode; no MSVC, Clang or freestanding build was performed.</p></section>
+<section id="cost"><h2>07 / Performance and memory tradeoffs</h2><div class="table-scroll"><table><thead><tr><th>Option</th><th>Strength</th><th>Cost / limitation</th></tr></thead><tbody><tr><td>Ordered index</td><td>Logarithmic search; ranges; canonical key order</td><td>Tree metadata, comparisons and update maintenance</td></tr><tr><td>Hashed index</td><td>Average constant-time exact lookup</td><td>Hash quality, buckets, no sorted traversal</td></tr><tr><td>Sequenced index</td><td>Explicit order; insertion history</td><td>Extra links; other indices can still reject insertion</td></tr><tr><td>Separate standard containers</td><td>Simple dependencies and individually familiar APIs</td><td>Application owns cross-index consistency</td></tr><tr><td>Fixed array plus index arrays</td><td>Bounded capacity and controllable memory layout</td><td>Custom algorithms and verification; sorted arrays may require O(n) movement</td></tr></tbody></table></div><p>Each modifying operation pays the sum of the work needed to update the relevant indices, rather than only the index used to invoke it. This is not a fixed-capacity structure. A default node allocator uses dynamic storage; a pool allocator still requires capacity accounting, allocation-failure policy, and proof of behavior for allocator rebinding and auxiliary structures. No allocation counts, node sizes or timing were measured. A fixed-capacity array implementation is a better initial candidate for a small RTOS kernel.</p><p><strong>License:</strong> Boost Software License 1.0 [6], a permissive license with notice requirements for redistributed source and an exception for machine-executable object code. It is not MIT; retain applicable notices and audit dependencies separately. Original C# implementations can use their own chosen license; code translated from Boost remains subject to its license terms.</p></section>
+<section id="adoption"><h2>08 / Actual adoption and proposed applications</h2><p><strong>Verified downstream integration:</strong> the official EOSIO/chainbase repository documents and demonstrates multi-index tables based on Boost.MultiIndex, including an ID index and secondary range indices [7]. This is evidence of project-level adoption, not proof of current production usage, safety qualification or performance. Chainbase supplies additional transaction and persistence infrastructure; those features do not come from MultiIndex itself.</p><div class="table-scroll"><table><thead><tr><th>Proposed domain</th><th>Possible application</th></tr></thead><tbody><tr><td>RISCue</td><td>Host-side reference for timer calendars and resource ownership; avoid default heap allocation in the kernel.</td></tr><tr><td>Deterministic simulation</td><td>Cancel events by immutable ID, traverse by (tick, sequence), group by resource.</td></tr><tr><td>Hierarchical state machines</td><td>Registry of active objects and unique endpoint bindings; failed binding must not delete an object.</td></tr><tr><td>Requirements traceability</td><td>Immutable requirement IDs with secondary status or verification-evidence indices. Preserve records on a conflicting import.</td></tr><tr><td>Trading, games, job systems</td><td>In-memory order books, entity registries, work queues; evaluate concurrency and workload independently.</td></tr></tbody></table></div></section>
+<section id="dotnet"><h2>09 / Should this be ported to .NET 11?</h2><div class="note"><strong>Recommendation: use an existing solution first; adapt concepts for strict bounded updates only if a gap is demonstrated.</strong></div><p>The closest discovered managed alternative is Akade.IndexedSet, not a demonstrated literal Boost port. NuGet listed version 1.5.0 during the December 9 research. Its public repository documents unique and non-unique lookups, ranges, compound selectors and optional concurrent access. It also offers search indices beyond MultiIndex's scope. Its authors describe a reflection-free and expression-tree-free design intended to support AOT and trimming [9–10]. This is a maintainer claim; no .NET 11 publish was performed.</p><div class="table-scroll"><table><thead><tr><th>Solution</th><th>Capabilities / maturity</th><th>Remaining gap</th></tr></thead><tbody><tr><td>Dictionary, SortedDictionary, LinkedList</td><td>Established framework collections with typed keys and ordering</td><td>Manual multi-index coordination, no shared update transaction</td></tr><tr><td>Immutable / Frozen collections</td><td>Framework snapshots and read-optimized maps</td><td>Publish all views as a single snapshot; frozen collections require rebuilding</td></tr><tr><td>Akade.IndexedSet 1.5.0 (MIT)</td><td>Published package, documented query APIs and tests; closest functional match found</td><td>Evaluate update-conflict preservation, allocations, iterator behavior and AOT with the exact package</td></tr><tr><td>Custom bounded registry</td><td>Proposed; typed IDs and fixed arrays</td><td>Implementation, verification, ownership, generation counters and concurrency design</td></tr></tbody></table></div><p>Akade documents that indexed keys must remain unchanged while a record is in the set, with helper operations to remove/update/add. This does not establish Boost's replacement guarantee or the preservation requirements of our example. Its README also documents an index naming convention based on caller expressions. For a high-assurance API, explicit strongly typed index handles may be preferable. A full port would duplicate substantial existing capability; the search did not establish that no direct port exists.</p><h3>Potential differentiated design</h3><pre><code>public readonly record struct JobId(int Value);
+public readonly record struct SlotId(int Value);
+public readonly record struct Tick(long Value);
+public readonly record struct Job(JobId Id, SlotId Slot, Tick Due);
+
+public enum UpdateResult { Applied, Missing, Conflict, Full }
+
+// Proposed API contract, not an implementation:
+public interface IJobRegistry
+{
+    UpdateResult TryReschedule(JobId id, SlotId slot, Tick due);
+    bool TryGet(JobId id, out Job job);
+}</code></pre><p>Use immutable value records; preallocate record and secondary-index arrays; stage updates and validate all constraints before publishing; define stable ordering with a unique key; make capacity exhaustion explicit. Use a single-writer policy initially. For concurrent readers, publish immutable snapshots or implement a separately verified synchronization protocol. Avoid reflection or runtime-generated code; use explicit generic static comparers or source generation where it actually reduces complexity. Native AOT does not imply no allocations or fixed latency [11]. Verify .NET 11 publish for each supported RID with trim/AOT warnings treated as failures and test the resulting executable.</p><h3>Effort and decision gates (engineering estimates)</h3><div class="table-scroll"><table><tbody><tr><th>1–3 days</th><td>Evaluate IndexedSet against conflict, ordering, update and AOT requirements; test exact NuGet release.</td></tr><tr><th>2–5 weeks</th><td>Small differentiated fixed-capacity package with model-based tests, source-level contracts, AOT CI, and benchmarks.</td></tr><tr><th>Several months or more</th><td>General-purpose multi-index engine including hashed, ranked, random access, custom allocators and robust exception/concurrency semantics. Not justified by current evidence.</td></tr></tbody></table></div><p>These estimates are planning judgments, not measurements. No C# code or Native AOT build was executed because dotnet was not installed in the lab environment. MIT for a new original implementation is an option, not an already-selected license. Akade is MIT; .NET runtime sources generally use MIT, subject to component notices. Check each dependency before redistribution.</p></section>
+<section id="qual"><h2>10 / Qualification and next steps</h2><div class="table-scroll"><table><caption>Requirements-to-evidence matrix</caption><thead><tr><th>Requirement</th><th>Observed evidence</th></tr></thead><tbody><tr><td>MI-01 unique slot</td><td>24 rejected collisions per API</td></tr><tr><td>MI-02 preserve on replacement rejection</td><td>24 full four-view comparisons</td></tr><tr><td>MI-03 characterize destructive modify</td><td>24 erasures, all views checked</td></tr><tr><td>MI-04 restore original with rollback</td><td>24 correct restorations</td></tr><tr><td>MI-05 successful update</td><td>216 updates accepted across three modes</td></tr><tr><td>MI-06 canonical time order</td><td>Vector sort oracle including equal initial ticks</td></tr><tr><td>MI-07 insertion via secondary view respects constraints</td><td>One rejected sequenced insertion</td></tr><tr><td>MI-08 throwing modifier semantics</td><td>One exception and resulting erase observed</td></tr><tr><td>MI-09 Native AOT qualification</td><td>Not run</td></tr><tr><td>MI-10 bounded allocation, concurrency, WCET</td><td>Not established</td></tr></tbody></table></div><p>Next: generate random operation sequences with a separate map oracle; exercise failures from the comparator, key extractor, allocator and rollback; audit all allocation paths; test concurrency or enforce single ownership; measure memory and throughput on real workloads. Verify generation exhaustion, ID reuse and snapshot publication separately. The finite experiment is not a proof or safety certification. UBSan applies to the compiled test translation unit, including instantiated Boost templates, not all runtime dependencies. No ASan, target test, benchmark, exception-disabled build, independent human review or browser accessibility audit was performed.</p><p><strong>Engineering conclusion:</strong> index consistency, record preservation and transaction atomicity are separate requirements. Use the library where its guarantees fit, not merely because a returned Boolean looks familiar.</p></section>
+<section id="refs"><h2>11 / Primary references</h2><p class="small">Documentation and public project sources consulted on December 9, 2026. Latest online documentation is not a substitute for testing the installed 1.83 version.</p><ol><li><a href="https://www.boost.org/library/latest/multi_index/">Boost.MultiIndex overview and installation</a></li><li><a href="https://www.boost.org/latest/libs/multi_index/doc/tutorial/basics.html">Boost.MultiIndex tutorial: basics and updates</a></li><li><a href="https://www.boost.org/latest/libs/multi_index/doc/reference/ord_indices.html">Ordered index reference: replace and modify</a></li><li><a href="https://www.boost.org/latest/libs/multi_index/doc/reference/seq_indices.html">Sequenced index reference</a></li><li><a href="https://www.boost.org/latest/libs/multi_index/doc/tutorial/indices.html">Index types and iterator guarantees</a></li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a></li><li><a href="https://github.com/EOSIO/chainbase">Chainbase official repository and examples</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/standard/collections">Microsoft collection selection guide</a></li><li><a href="https://www.nuget.org/packages/Akade.IndexedSet/1.5.0">Akade.IndexedSet NuGet package</a></li><li><a href="https://github.com/akade/Akade.IndexedSet">Akade.IndexedSet official repository and update FAQ</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment</a></li><li><a href="https://cmake.org/cmake/help/latest/module/FindBoost.html">CMake FindBoost documentation</a></li></ol></section>
+</main></div><footer>Daily Library Deep Dive · December 9, 2026 · Original explanatory examples and bounded experiments. No external assets or JavaScript required.</footer></body></html>
