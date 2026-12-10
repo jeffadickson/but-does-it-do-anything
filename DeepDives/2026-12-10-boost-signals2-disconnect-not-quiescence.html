@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Boost.Signals2 — Disconnect Is Not Quiescence | Daily Library Deep Dive</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f0;--paper:#fff;--ink:#17252c;--muted:#43565d;--line:#cbd4d3;--accent:#0b665e;--soft:#e4f1ec;--warn:#864619;--code:#10252d;--codeink:#f0f8f6}
+@media(prefers-color-scheme:dark){:root{--bg:#101b21;--paper:#17272f;--ink:#edf4f2;--muted:#b9c9cd;--line:#486068;--accent:#91e4cf;--soft:#203e3d;--warn:#ffbd88;--code:#0b151b;--codeink:#f0f8f6}}
+*{box-sizing:border-box}html{scroll-padding-top:1rem}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.68 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:clamp(1rem,4vw,3rem)}header{padding:2rem 0;border-bottom:3px solid var(--accent)}.eyebrow{font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:var(--accent)}h1{font-family:Georgia,serif;font-size:clamp(2.5rem,6vw,4.7rem);line-height:1.05;letter-spacing:-.035em;margin:.35em 0}h2{font-family:Georgia,serif;font-size:clamp(1.6rem,3.8vw,2.2rem);line-height:1.2;margin-top:0}h3{font-size:1.15rem}a{color:var(--accent);text-underline-offset:.2em;overflow-wrap:anywhere}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.skip{position:absolute;left:1rem;top:-100px;background:var(--paper);padding:.5rem}.skip:focus{top:1rem}.lead{font-size:1.24rem;max-width:70ch;color:var(--muted)}.tags{font-size:.85rem;color:var(--muted)}nav,section{background:var(--paper);border:1px solid var(--line);padding:clamp(1rem,3vw,2rem);margin:1.4rem 0;border-radius:14px}nav ol{columns:2;column-gap:3rem;padding-left:1.4rem}nav li{break-inside:avoid}p,li{max-width:85ch}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.8rem;margin:1.5rem 0}.metric{border:1px solid var(--line);border-top:4px solid var(--accent);padding:1rem;border-radius:8px;background:var(--paper)}.metric strong{display:block;font-size:2.1rem;line-height:1.2;font-variant-numeric:tabular-nums}.metric span,figcaption,.small{color:var(--muted);font-size:.86rem}.note{background:var(--soft);border-left:4px solid var(--accent);padding:1rem 1.2rem;border-radius:3px}.warning{border-left-color:var(--warn)}pre{background:var(--code);color:var(--codeink);padding:1.2rem;border-radius:8px;overflow:auto;font-size:.84rem;line-height:1.5;tab-size:4}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;overflow-wrap:anywhere}pre code{font-size:inherit;overflow-wrap:normal}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.91rem}th,td{text-align:left;border-bottom:1px solid var(--line);padding:.7rem;vertical-align:top}th{background:var(--soft)}caption{text-align:left;font-weight:700;margin-bottom:.5rem}figure{margin:1.3rem 0}.timeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.5rem}.step{border:1px solid var(--line);padding:.8rem;border-radius:8px}.step strong{display:block;color:var(--accent)}.mono{font-family:ui-monospace,monospace;font-size:.92rem}.bar{height:12px;border-radius:6px;background:var(--accent);margin:.5rem 0}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.panel{padding:1rem;border:1px solid var(--line);border-radius:8px}footer{color:var(--muted);font-size:.85rem;padding:1rem 0}@media(max-width:600px){nav ol{columns:1}body{font-size:16px}th,td{padding:.55rem}}@media print{body{background:white;color:black;font-size:10pt}main{max-width:none;padding:0}section,nav{border:0;padding:0;margin:1.5em 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;color:black}pre code{overflow-wrap:anywhere}h2,h3{break-after:avoid}figure,.metric{break-inside:avoid}a{color:black}}
+</style></head><body><a class="skip" href="#overview">Skip to article</a><main>
+<header><div class="eyebrow">Daily Library Deep Dive · Engineering notebook</div><h1>Disconnect is not quiescence.</h1><p class="lead"><strong>Boost.Signals2</strong> is an unusually expressive observer library: typed callbacks, ordered groups, lifetime-aware subscriptions and lazy result aggregation. Its most interesting feature is also an integration hazard: membership, execution and completion are separate contracts.</p><p class="tags"><time datetime="2026-12-10">10 December 2026</time> · C++20 laboratory · Boost 1.83 tested · BSL-1.0 · 52 previous filenames reviewed</p></header>
+<div class="metrics"><div class="metric"><strong>384</strong><span>membership scenarios per build</span></div><div class="metric"><strong>768</strong><span>complete trace comparisons per build</span></div><div class="metric"><strong>100/100</strong><span>disconnect-while-running trials per build</span></div><div class="metric"><strong>16</strong><span>Boolean combiner masks per build</span></div></div>
+<nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#overview">01 · The model</a></li><li><a href="#membership">02 · Membership is asymmetric</a></li><li><a href="#disconnect">03 · Disconnect is not quiescence</a></li><li><a href="#combiner">04 · Combiners and failure</a></li><li><a href="#lab">05 · Reproduce the laboratory</a></li><li><a href="#evidence">06 · Results and traceability</a></li><li><a href="#adoption">07 · Adoption and applications</a></li><li><a href="#dotnet">08 · Should this be ported to .NET 11?</a></li><li><a href="#design">09 · A bounded architecture</a></li><li><a href="#license">10 · Integration and licensing</a></li><li><a href="#limits">11 · Review and limitations</a></li><li><a href="#refs">12 · Primary references</a></li></ol></nav>
+<section id="overview"><h2>01 · The model</h2><p>Signals2 supplies synchronous multicast calls with separately managed connections. A signal has a typed signature, a collection of slots and a combiner that determines its result. Optional group keys order callbacks; ungrouped callbacks can sit before or after the grouped range. Within a group the insertion position matters. This is a library-level dispatch mechanism, not a task scheduler, queue, broker with delivery acknowledgements or actor mailbox.</p>
+<pre tabindex="0"><code>#include &lt;boost/signals2.hpp&gt;
+boost::signals2::signal&lt;void(int)&gt; temperature;
+auto c = temperature.connect(10, [](int reading) {
+    // Handle reading synchronously on the caller's thread.
+    (void)reading;
+});
+temperature(42);
+c.disconnect();</code></pre>
+<p class="small">Illustrative fragment; the full regression harness below was built. A plain connection handle does not automatically disconnect on destruction; use <code>scoped_connection</code> for RAII. Tracking shared ownership can protect an object's lifetime through an invocation; capturing a raw pointer alone cannot. [1–3]</p><p>Useful alternatives in C++ include a single <code>std::function</code> for one target, a static array of callbacks for fixed topology, and a bounded queue when asynchronous delivery or run-to-completion is required. Signals2 is compelling when the observer graph is dynamic and host-side convenience outweighs a strict memory or timing contract.</p></section>
+<section id="membership"><h2>02 · Membership is asymmetric</h2><p>The library keeps the list used by an in-progress emission separate from later structural changes. New slots connected by a callback do not enter that emission. A later slot that is disconnected before its eligibility check can nevertheless be skipped during the current emission. [3]</p><figure aria-label="Dispatch membership example"><div class="timeline"><div class="step"><strong>Start</strong><span class="mono">A → B → C</span><br>Initial list</div><div class="step"><strong>A executes</strong>Disconnect B; connect D</div><div class="step"><strong>Current</strong><span class="mono">A → C</span><br>B skipped; D absent</div><div class="step"><strong>Next</strong><span class="mono">A → C → D</span><br>New membership</div></div><figcaption>Conceptual single-threaded example, assuming A changes membership only once and all slots are ordered as shown.</figcaption></figure><p>The test enumerated all 4! registration permutations and all 2⁴ removal subsets, using explicit unique groups. A controller disconnects selected slots and connects a fifth slot at group 4. A plain integer oracle produces the expected ascending group IDs, first without the fifth slot and then with it. All 768 traces matched in each build. In the 24 all-removal cases the first emission has no ordinary callback; the next runs the new callback.</p><div class="note"><strong>Design implication:</strong> a dispatch list snapshot is not the same thing as a frozen delivery obligation. Freeze registration at initialization for mandatory fan-out, or explicitly version the subscriber set and record skips.</div></section>
+<section id="disconnect"><h2>03 · Disconnect is not quiescence</h2><p>Signals2 releases internal locks before executing arbitrary callbacks. Concurrent emitters may enter the same callback at the same time. Disconnecting does not wait for callbacks already committed to execution; a callback can finish after disconnect returns. This is documented behavior, not a race defect in the library. [3]</p><figure><div class="timeline"><div class="step"><strong>Worker</strong>Callback enters; waits on latch.</div><div class="step"><strong>Controller</strong><code>disconnect()</code> returns.</div><div class="step"><strong>Observation</strong>Connected = false; completed = 0.</div><div class="step"><strong>Release</strong>Callback finishes; join confirms completion.</div></div><figcaption>Controlled two-thread experiment using C++20 latches, not sleeps. Each of 100 trials per build observed this ordering; an additional emission called no disconnected slot.</figcaption></figure><p>Do not destroy state merely because a connection reports false. Use managed lifetime tracking, or a separate quiescence protocol with ownership and admission control. A production quiescence barrier must prevent new admission before waiting for in-flight work, and must not wait from inside the callback that it is waiting to finish. The test joins the worker after releasing its latch; it does not implement a general quiescence primitive.</p><p>For active objects, enqueue an event to the destination's mailbox and let the scheduler determine execution. Shutdown then becomes an explicit protocol: close admission, drain or discard according to policy, await completion and reclaim storage. That is a different abstraction than a callback handle.</p></section>
+<section id="combiner"><h2>04 · Combiners and failure</h2><p>A custom combiner consumes lazy slot-call iterators. It can stop invoking slots simply by stopping iteration. An AND combiner can be an efficient validation gate, but it cannot also promise to collect every validator's evidence. [2,4] The laboratory enumerates 16 truth assignments for four validators and checks the complete invocation prefix as well as the aggregate. All pass. The empty AND returns true by explicit design; a mandatory validator registry must independently reject an empty configuration.</p>
+<pre tabindex="0"><code>struct All {
+    using result_type = bool;
+    template&lt;class It&gt; bool operator()(It first, It last) const {
+        for (; first != last; ++first)
+            if (!*first) return false;
+        return true;
+    }
+};</code></pre>
+<div class="grid2"><div class="panel"><h3>Throwing callback</h3><p>Expected three handlers: 0, 1, 2. Handler 1 throws. Observed effects: <strong>0, 1</strong>. Handler 2 never runs; earlier effects remain.</p></div><div class="panel"><h3>Nested emission</h3><p>Handler A emits recursively before B handles the outer event. Observed sequence: <strong>10, 11, 21, 20</strong>. This is synchronous nested execution, not run-to-completion.</p></div></div><p>For side-effecting verification callbacks, use an explicit fail-fast or collect-all contract. Do not infer rollback from an exception, or successful completion from a single aggregate result. A collect-all policy still needs exception classification and an independently checked expected validator count.</p></section>
+<section id="lab"><h2>05 · Reproduce the laboratory</h2><p>Save the following as <code>main.cpp</code> and <code>CMakeLists.txt</code> in an empty directory. The C++ harness uses explicit checks instead of <code>assert</code>, so Release mode retains all checks. The vectors are deliberate host-side oracle and trace storage, not allocation-free production code.</p><h3>main.cpp — complete harness</h3><pre tabindex="0"><code>#include &lt;boost/signals2.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;atomic&gt;
+#include &lt;iostream&gt;
+#include &lt;latch&gt;
+#include &lt;stdexcept&gt;
+#include &lt;thread&gt;
+#include &lt;vector&gt;
+
+namespace bs = boost::signals2;
+void check(bool ok) { if (!ok) throw std::runtime_error("contract failed"); }
+
+struct All {
+    using result_type = bool;
+    template&lt;class It&gt; bool operator()(It first, It last) const {
+        for (; first != last; ++first)
+            if (!*first) return false;
+        return true;
+    }
+};
+
+int main() {
+    std::array&lt;int, 4&gt; order{0, 1, 2, 3};
+    int scenarios = 0;
+    do {
+        for (unsigned mask = 0; mask &lt; 16; ++mask) {
+            bs::signal&lt;void()&gt; s;
+            std::array&lt;bs::connection, 4&gt; c;
+            std::vector&lt;int&gt; trace;
+            for (int i : order)
+                c[i] = s.connect(i, [&amp;, i] { trace.push_back(i); });
+            bool first = true;
+            s.connect(-1, [&amp;] {
+                if (!first) return;
+                first = false;
+                for (int i = 0; i &lt; 4; ++i)
+                    if (mask &amp; (1u &lt;&lt; i)) c[i].disconnect();
+                s.connect(4, [&amp;] { trace.push_back(4); });
+            });
+            std::vector&lt;int&gt; expected;
+            for (int i = 0; i &lt; 4; ++i)
+                if (!(mask &amp; (1u &lt;&lt; i))) expected.push_back(i);
+            s(); check(trace == expected);
+            trace.clear(); expected.push_back(4);
+            s(); check(trace == expected);
+            ++scenarios;
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+
+    int gates = 0;
+    for (unsigned mask = 0; mask &lt; 16; ++mask) {
+        bs::signal&lt;bool(), All&gt; s;
+        std::vector&lt;int&gt; trace, expected;
+        for (int i = 0; i &lt; 4; ++i)
+            s.connect(i, [&amp;, i] {
+                trace.push_back(i); return (mask &amp; (1u &lt;&lt; i)) != 0;
+            });
+        for (int i = 0; i &lt; 4; ++i) {
+            expected.push_back(i);
+            if (!(mask &amp; (1u &lt;&lt; i))) break;
+        }
+        check(s() == (mask == 15)); check(trace == expected);
+        ++gates;
+    }
+    bs::signal&lt;bool(), All&gt; empty;
+    check(empty()); // Explicit vacuous-true policy; not proof of a validator.
+
+    bs::signal&lt;void()&gt; failure;
+    std::vector&lt;int&gt; effects;
+    failure.connect(0, [&amp;] { effects.push_back(0); });
+    failure.connect(1, [&amp;] { effects.push_back(1); throw 7; });
+    failure.connect(2, [&amp;] { effects.push_back(2); });
+    bool caught = false;
+    try { failure(); } catch (int v) { caught = (v == 7); }
+    check(caught &amp;&amp; effects == std::vector&lt;int&gt;{0, 1});
+
+    bs::signal&lt;void(int)&gt; nested;
+    std::vector&lt;int&gt; path;
+    nested.connect(0, [&amp;](int n) {
+        path.push_back(10 + n); if (n == 0) nested(1);
+    });
+    nested.connect(1, [&amp;](int n) { path.push_back(20 + n); });
+    nested(0); check(path == std::vector&lt;int&gt;{10, 11, 21, 20});
+
+    for (int trial = 0; trial &lt; 100; ++trial) {
+        bs::signal&lt;void()&gt; s;
+        std::latch entered(1), release(1);
+        std::atomic&lt;int&gt; finished{0};
+        auto c = s.connect([&amp;] {
+            entered.count_down(); release.wait(); ++finished;
+        });
+        std::jthread worker([&amp;] { s(); });
+        entered.wait(); c.disconnect();
+        const bool pending = !c.connected() &amp;&amp; finished.load() == 0;
+        release.count_down(); worker.join();
+        check(pending &amp;&amp; finished.load() == 1);
+        s(); check(finished.load() == 1);
+    }
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; '\n'
+              &lt;&lt; "mutation scenarios=" &lt;&lt; scenarios &lt;&lt; ", traces=" &lt;&lt; 2*scenarios &lt;&lt; '\n'
+              &lt;&lt; "combiner masks=" &lt;&lt; gates &lt;&lt; '\n'
+              &lt;&lt; "exception and nested dispatch: pass\n"
+              &lt;&lt; "disconnect while running: 100/100\n";
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(signals2_lab LANGUAGES CXX)
+find_package(Boost 1.74 CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+add_executable(signals2_lab main.cpp)
+target_compile_features(signals2_lab PRIVATE cxx_std_20)
+target_link_libraries(signals2_lab PRIVATE Boost::headers Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(signals2_lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  if(ENABLE_UBSAN)
+    target_compile_options(signals2_lab PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+    target_link_options(signals2_lab PRIVATE -fsanitize=undefined)
+  endif()
+endif()
+enable_testing()
+add_test(NAME contracts COMMAND signals2_lab)
+set_tests_properties(contracts PROPERTIES TIMEOUT 30)</code></pre><h3>Build and run</h3><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release --output-on-failure -V
+cmake -S . -B ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_UBSAN=ON
+cmake --build ubsan
+ctest --test-dir ubsan --output-on-failure -V</code></pre><p>Install Boost development headers with its CMake package configuration, CMake, Ninja and a C++20 compiler with thread support. The tested system had GCC 14.2.0, Boost 1.83, CMake 3.31.6 and Ninja 1.12.1. The minimum package version in CMake is an integration choice, not a claim that all versions were tested. Pin the actual dependency version and package hash in qualified builds. On a platform without GCC or Clang the conditional sanitizer and warning flags do not apply; provide equivalent platform checks.</p></section>
+<section id="evidence"><h2>06 · Results and traceability</h2><div class="tablewrap"><table><caption>Observed console output, identical in Release and UBSan Debug</caption><thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Boost version</td><td>1_83</td></tr><tr><td>Mutation scenarios / traces</td><td>384 / 768</td></tr><tr><td>Combiner masks</td><td>16</td></tr><tr><td>Exception and nested dispatch</td><td>Pass</td></tr><tr><td>Disconnect while running</td><td>100/100</td></tr><tr><td>CTest</td><td>1/1 passed per build</td></tr><tr><td>Compiler diagnostics</td><td>Warnings as errors; both builds passed</td></tr></tbody></table></div>
+<div class="tablewrap"><table><caption>Requirements-to-evidence mapping (bounded host experiment)</caption><thead><tr><th scope="col">ID</th><th scope="col">Contract under test</th><th scope="col">Evidence</th></tr></thead><tbody>
+<tr><td>SIG-01</td><td>Distinct group keys determine order independently of connection order.</td><td>24 permutations × 16 masks, two traces each</td></tr>
+<tr><td>SIG-02</td><td>Disconnected later slots are omitted from the same emission.</td><td>First trace for every mask</td></tr>
+<tr><td>SIG-03</td><td>New slot is deferred to later emission.</td><td>Two trace comparisons per scenario</td></tr>
+<tr><td>SIG-04</td><td>AND returns correct aggregate and stops at first false.</td><td>16 masks, prefix oracle</td></tr>
+<tr><td>SIG-05</td><td>Empty AND is vacuously true.</td><td>One empty case</td></tr>
+<tr><td>SIG-06</td><td>Exception leaves previous side effects and skips later callbacks.</td><td>One controlled throw</td></tr>
+<tr><td>SIG-07</td><td>Nested emission interleaves synchronous work.</td><td>Exact four-entry trace</td></tr>
+<tr><td>SIG-08</td><td>Disconnect returns before blocked callback completes.</td><td>100 latch-controlled trials</td></tr>
+<tr><td>SIG-09</td><td>Later emission does not invoke the disconnected callback.</td><td>100 subsequent emissions</td></tr>
+</tbody></table></div><p>Each build is one CTest case containing all checks. Repeating cases in two configurations does not double the domain coverage. UBSan checks the compiled translation unit, including instantiated header code; it does not establish absence of races, deadlocks or uninstrumented library defects. The 30-second CTest timeout bounds each test invocation, not callback WCET.</p></section>
+<section id="adoption"><h2>07 · Adoption and applications</h2><p><strong>Verified downstream use:</strong> the Point Cloud Library's documented <code>pcl::Grabber</code> device-driver interface uses Signals2 connection handles, typed callback registration, signal creation and blocking; its generated class documentation also identifies concrete grabbers that use signal creation. [6] This is evidence of API adoption, not proof of specific field deployments, timings or safety qualification.</p><div class="tablewrap"><table><caption>Proposed applications — not verified existing deployments</caption><thead><tr><th scope="col">Domain</th><th scope="col">Use</th><th scope="col">Policy</th></tr></thead><tbody><tr><td>RISCue</td><td>Host-side event observers and scheduler instrumentation</td><td>Keep callbacks off critical paths; fixed mailbox delivery for commands</td></tr><tr><td>VeloSim</td><td>Trace subscribers and simulation observers</td><td>Freeze groups or record subscription changes in replay</td></tr><tr><td>State machines</td><td>Entry/exit telemetry, debug views</td><td>Queue transitions instead of recursively dispatching</td></tr><tr><td>Requirements traceability</td><td>Validation result aggregation</td><td>Collect all evidence, track skipped validators explicitly</td></tr><tr><td>Robotics / UI</td><td>Dynamic observer topology</td><td>Document thread affinity and teardown ownership</td></tr></tbody></table></div></section>
+<section id="dotnet"><h2>08 · Should this be ported to .NET 11?</h2><div class="note"><strong>Recommendation: adapt concepts, not a full port.</strong> For general callbacks use typed .NET delegates. For reactive streams use Rx; for managed pub/sub evaluate MessagePipe and ZeroMessenger. A narrowly specified deterministic dispatch primitive may still be worthwhile if these alternatives fail a concrete contract test.</div><p>The .NET ecosystem already has multicast dispatch in the language and runtime. Its delegate invocation list is immutable once created; combining or removing a delegate creates a new list. A captured list therefore keeps its old membership, unlike the live disconnect eligibility check in Signals2. Ordinary multicast invocation stops on an uncaught exception and returns the last result for non-void delegates. [7]</p>
+<div class="tablewrap"><table><caption>Alternatives examined on 10 December 2026; package versions observed in retrieved metadata</caption><thead><tr><th scope="col">Option</th><th scope="col">Strength / maturity</th><th scope="col">Gap to verify</th></tr></thead><tbody><tr><td>System.Delegate / event</td><td>Built-in, mature, typed synchronous multicast; .NET 9+ allocation-free enumerator API</td><td>No group priorities or per-subscription cancellation tokens by default; mutation can allocate</td></tr><tr><td>System.Reactive 7.0.0 (MIT)</td><td>Established composable streams and schedulers; net8.0 / netstandard2.0 targets shown</td><td>Not a strict synchronous bounded dispatch contract; check chosen operators under AOT</td></tr><tr><td>MessagePipe 1.8.2 (MIT)</td><td>Typed sync/async pub/sub, disposable subscriptions, filters; documented exception propagation</td><td>Filter order is not necessarily subscriber priority. Verify membership, DI/AOT and capacity behavior</td></tr><tr><td>ZeroMessenger 1.0.4 (MIT)</td><td>Smaller specialized messaging library; maintainer claims no publish allocations</td><td>Independently verify allocation, teardown, ordering and .NET 11 AOT; no parity assumption</td></tr></tbody></table></div>
+<p>Searches for a direct Signals2 C# port did not identify a mature, equivalent implementation in the sources examined. This does not prove none exists. The functional overlap is already sufficient to rule out a full port as the default. Package compatibility metadata and maintainer performance claims are not measured Native AOT readiness. [8–13]</p>
+<h3>An underused built-in alternative</h3><p><code>Delegate.EnumerateInvocationList</code> is documented to enumerate without allocating a delegate array. Unlike <code>GetInvocationList()</code>, it can be used directly in a typed loop. It does not guarantee the handlers themselves allocate nothing, and it does not implement priority or live cancellation.</p>
+<pre tabindex="0"><code>// Illustrative C# / .NET 11; not compiled in this run.
+public readonly record struct LogicalTick(long Value);
+public enum Vote { Accept, Reject }
+public delegate Vote Validator(LogicalTick tick);
+
+public static bool AllAccept(Validator? snapshot, LogicalTick tick)
+{
+    bool any = false;
+    bool accepted = true;
+    foreach (var validate in Delegate.EnumerateInvocationList(snapshot))
+    {
+        any = true;
+        // Intentionally no short-circuit across validators.
+        if (validate(tick) != Vote.Accept) accepted = false;
+    }
+    return any &amp;&amp; accepted;
+}</code></pre>
+<p>This example rejects an empty validator list and evaluates all nonthrowing validators. It deliberately propagates an exception: production evidence collection requires explicit per-validator error handling and reporting. No dynamic invocation or runtime code generation is needed in this sketch. Native AOT remains a validation task, not a conclusion. Use a console harness targeting <code>net11.0</code>, enable <code>PublishAot</code>, treat trimming/AOT diagnostics as failures and execute the published binary for each supported RID. Measure allocations after warm-up, including callbacks, subscription churn and nested dispatch separately.</p><h3>Estimated development effort</h3><p>One to three engineering days for an alternatives bake-off; two to four weeks for a specialized single-owner, fixed-capacity package with property tests and Native AOT CI; several months or longer for a general concurrent Signals2-equivalent implementation. These are estimates, not benchmarks. Use independently written managed code under a permissive license such as MIT if desired; preserve applicable BSL notices if copying upstream implementation material. Existing libraries are MIT according to their package listings.</p></section>
+<section id="design"><h2>09 · A bounded architecture</h2><p>Do not merely port an observer API. First decide which semantics must be invariant across C++ and C#.</p><div class="timeline"><div class="step"><strong>1. Configure</strong>Fixed-capacity registration; stable typed IDs.</div><div class="step"><strong>2. Freeze</strong>Sort by priority and stable ID; reject duplicates.</div><div class="step"><strong>3. Dispatch</strong>Single owner; immutable membership; explicit overflow and nesting policy.</div><div class="step"><strong>4. Account</strong>Expected, executed, rejected, failed, skipped; trace sequence.</div></div><p>For a static scheduler, store callback context and function pointer in a fixed array, validate at initialization and forbid dynamic registration during dispatch. If runtime removal is required, use generation-checked handles with a non-wrapping exhaustion policy; stale handles must never cancel a reused slot. Defer mutations to epoch boundaries. Use a separate queue for nested requests so run-to-completion is preserved; define its full policy. For teardown, add a separate owner-controlled drain state rather than waiting from within callbacks.</p><p>Potential .NET implementation: a generic preallocated array of handler records with stable IDs, typed delegates installed only at initialization, explicit result enums and a single-threaded owner. It avoids reflection by design. A Native AOT executable still uses managed runtime services, including GC; it is not a hard real-time system just because a hot path has no measured allocations. Avoid claims of zero GC pauses or WCET without separate evidence.</p><h3>Qualification gates for a future library</h3><p>Compare deterministic traces across permutation of registration order, full capacity, duplicate IDs, stale generation handles, all callback failure positions, nested events, and shutdown during active dispatch. Check both safety (no unexpected callbacks) and liveness (required work completes). Use a small independent state machine oracle and bounded exhaustive interleaving checks; only extend to concurrent publishers if the need justifies the state space. A Lean proof of static dispatch order and capacity invariants would be tractable; proving a concurrent implementation is a separate undertaking.</p></section>
+<section id="license"><h2>10 · Integration and licensing</h2><p>Signals2 is a Boost header-based C++ library; the laboratory links the Boost headers target and the platform thread target. BSL-1.0 permits commercial and derivative use; preserve its copyright notices and license text in source distributions and derivatives as applicable, with the license's exception for purely machine-executable object code. It disclaims warranty. It is not MIT, though both are permissive. Audit the other Boost components and packaging obligations for any shipped distribution. [5]</p><p>Using a dummy mutex may make sense for externally serialized host code but removes internal synchronization; it does not remove allocations or make calls ISR-safe. Connection creation, copy-on-write of membership during emission, arbitrary callbacks and shared ownership are all reasons not to assume bounded memory or latency. Even if a test finds zero steady-state allocations, registration churn and lifetime release need separate examination. For a flight target, generate static configuration with CMake/Ninja and qualify a restricted dispatch primitive separately.</p></section>
+<section id="limits"><h2>11 · Review and limitations</h2><p>Reviewed the official semantics, the independent expected trace construction and lifetime synchronization in the harness. The latch establishes entry before disconnect, and the join establishes callback completion before final verification. The test does not use sleep-based timing. This is an assistant technical review, not independent human sign-off.</p><p><strong>Not performed:</strong> C# compilation or .NET 11 Native AOT publish (SDK not available), allocator interception, timing benchmarks, stack analysis, ThreadSanitizer, broad concurrency stress, tracked-object destruction tests, exception-disabled compilation, WCET, freestanding or target hardware qualification, or screen-reader/browser audit. The source uses vectors, standard threads and exceptions deliberately. The 52 prior filenames were checked; no Signals2 title was present, but incidental references in older articles were not exhaustively searched. Local Windows synchronization not performed. GitHub publication and email status are reported separately, not assumed by the article.</p><p class="note"><strong>Bottom line:</strong> an ordered subscriber list, a complete delivery record and a quiescent system are not interchangeable. Specify each independently.</p></section>
+<section id="refs"><h2>12 · Primary references</h2><p>Official upstream documentation, package registries and downstream documentation examined 10 December 2026. The latest documentation may differ from the tested version; pin versions when qualifying behavior.</p><ol><li><a href="https://www.boost.org/latest/doc/html/signals2.html">Boost.Signals2 overview</a></li><li><a href="https://www.boost.org/latest/doc/html/signals2/tutorial.html">Boost tutorial: groups, connection management and combiners</a></li><li><a href="https://www.boost.org/latest/doc/html/signals2/thread-safety.html">Boost thread-safety contract</a></li><li><a href="https://www.boost.org/doc/libs/1_46_0/doc/html/boost/signals2/signal.html">Boost signal invocation reference</a></li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a></li><li><a href="https://pointclouds.org/documentation/classpcl_1_1_grabber.html">Point Cloud Library Grabber API</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/delegates">C# delegate specification</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.delegate.enumerateinvocationlist">Microsoft allocation-free delegate enumeration API</a></li><li><a href="https://www.nuget.org/packages/System.Reactive/7.0.0">System.Reactive 7.0.0 on NuGet</a></li><li><a href="https://github.com/Cysharp/MessagePipe">MessagePipe source and documentation</a></li><li><a href="https://www.nuget.org/packages/MessagePipe/1.8.2">MessagePipe 1.8.2 on NuGet</a></li><li><a href="https://www.nuget.org/packages/ZeroMessenger/1.0.4">ZeroMessenger 1.0.4 on NuGet</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT deployment and restrictions</a></li></ol></section>
+<footer>Daily Library Deep Dive · 10 December 2026 · Original laboratory code and engineering analysis. No third-party scripts, fonts or external image assets.</footer></main></body></html>
