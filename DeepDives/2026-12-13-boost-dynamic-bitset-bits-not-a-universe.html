@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="A reproducible C++20 investigation of Boost.DynamicBitset serialization, logical length, and .NET 11 alternatives."><title>Boost.DynamicBitset | Daily Library Deep Dive | 2026-12-13</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--paper:#fff;--ink:#16252e;--muted:#465c69;--line:#c5d0d7;--accent:#075d61;--code:#e9eff2;--note:#edf7f5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.68 system-ui,sans-serif}main{max-width:1040px;margin:auto;background:var(--paper);padding:clamp(18px,5vw,64px)}header{border-bottom:3px solid var(--accent);padding-bottom:1.6rem}h1,h2,h3{line-height:1.18;text-wrap:balance}h1{font-size:clamp(2.05rem,5.5vw,3.5rem);letter-spacing:-.045em;margin:.4em 0}h2{font-size:clamp(1.5rem,3.7vw,2.05rem);margin-top:2.5rem;border-bottom:1px solid var(--line);padding-bottom:.4em;scroll-margin-top:1em}h3{font-size:1.2rem}p,li{max-width:80ch}a{color:var(--accent);text-underline-offset:.16em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.eyebrow{letter-spacing:.11em;text-transform:uppercase;font-size:.8em;font-weight:700;color:var(--accent)}.lede{font-size:1.2rem;color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:1.2rem 0}.stat,aside,figure,nav{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:0;background:var(--note)}.stat strong{display:block;font-size:2.1rem;font-variant-numeric:tabular-nums;line-height:1.1}.stat span,figcaption{color:var(--muted);font-size:.9em}nav{margin:1.5rem 0;background:var(--paper)}nav ol{columns:2;column-width:240px;margin:.5em 0}nav li{break-inside:avoid}pre{font: .88rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow:auto;padding:1rem;background:var(--code);border:1px solid var(--line);border-radius:8px;tab-size:4}code{font-family:ui-monospace,Consolas,monospace}p code,li code{overflow-wrap:anywhere}.table{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.94rem}th,td{text-align:left;vertical-align:top;padding:.6rem .75rem;border-bottom:1px solid var(--line)}th{background:var(--code)}.wire{display:flex;gap:.35em;flex-wrap:wrap;margin:.5rem 0}.byte{font:600 1rem ui-monospace,monospace;border:1px solid var(--accent);padding:.55em;border-radius:4px;background:var(--paper)}.byte.head{border-style:dashed}.skip{position:absolute;left:-10000px}.skip:focus{position:static;display:block}footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted)}@media(prefers-color-scheme:dark){:root{--bg:#10181f;--paper:#17242c;--ink:#ecf3f6;--muted:#bacbd4;--line:#4d6573;--accent:#8ae3db;--code:#213540;--note:#1b3034}}@media print{:root{color-scheme:light;--paper:white;--ink:black;--muted:#333;--line:#bbb;--accent:#075d61;--code:#eee;--note:white}body{background:white;font-size:11pt}main{padding:0;max-width:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:8pt}h2,h3{break-after:avoid}.stat,figure{break-inside:avoid}nav{display:none}a{color:black}}
+</style></head><body><a class="skip" href="#idea">Skip to article</a><main><header><div class="eyebrow">Daily library deep dive / <time datetime="2026-12-13">December 13, 2026</time></div><h1>Boost.DynamicBitset:<br>Bits are not a universe</h1><p class="lede">A dynamically sized bitmap is an excellent set representation, but exporting its machine words alone loses logical length. In requirements coverage and deterministic replay, identical words can represent unequal sets.</p><p>C++20 laboratory · Boost 1.83 · Header-only · Boost Software License 1.0</p></header>
+<div class="cards"><div class="stat"><strong>8,911</strong><span>Accepted round trips per build</span></div><div class="stat"><strong>44,102</strong><span>Rejected mutations per build; previous output preserved</span></div><div class="stat"><strong>2</strong><span>Passing builds: Release and UBSan Debug</span></div></div>
+<nav aria-label="Table of contents"><strong>Contents</strong><ol><li><a href="#idea">Why this library matters</a></li><li><a href="#collision">The lost-length experiment</a></li><li><a href="#format">A canonical wire contract</a></li><li><a href="#lab">Complete C++20 laboratory</a></li><li><a href="#results">Verification and limitations</a></li><li><a href="#integrate">Integration and licensing</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Engineering applications</a></li><li><a href="#references">Primary references</a></li></ol></nav>
+<h2 id="idea">Why this library matters</h2><p>Boost.DynamicBitset stores a runtime-sized vector of binary values in integral blocks. It offers bitwise set operations, counting and iteration over set-bit positions. This makes dense subsets of a known finite domain compact and convenient. In contrast, <code>std::bitset&lt;N&gt;</code> has a compile-time length. An array of fixed words offers more control over target memory but requires careful tail masking and bounds handling.</p><p>For B-bit blocks and N logical bits, payload storage is roughly ceil(N/B) blocks, not including vector capacity, allocator overhead and object metadata. Operations combining whole sets generally traverse blocks; a sparse representation can be more efficient for an enormous, mostly empty universe. A set-bit scan uses <code>find_first()</code> and <code>find_next(i)</code>; stop at <code>Bits::npos</code> rather than treating it as an index. See <a href="#r1">the versioned reference [1]</a>.</p>
+<pre tabindex="0"><code>boost::dynamic_bitset&lt;std::uint64_t&gt; required(130), seen(130);
+required.set(4).set(64).set(129);
+seen.set(4).set(129);
+auto missing = required - seen; // bit 64 remains set</code></pre>
+<p>Illustrative set subtraction, not part of the compiled harness. The bitsets must use the same size and index mapping. Many operations have equal-size preconditions; do not depend on debug assertions to enforce a release-build contract. Same length is necessary, but not sufficient: both operands must refer to the same catalog of requirements.</p>
+<h2 id="collision">The lost-length experiment</h2><p>In the test, a one-bit bitmap containing bit 0 and a 64-bit bitmap containing bit 0 both export a single 64-bit word with numerical value 1. Yet Boost's equality operator distinguishes them because logical sizes differ. This is expected library behavior; <code>to_block_range</code> exports blocks, not a complete serialization envelope.</p><figure><div class="table"><table><thead><tr><th scope="col">Value</th><th scope="col">Logical size</th><th scope="col">Exported uint64 word</th></tr></thead><tbody><tr><th scope="row">A</th><td>1 bit</td><td><code>0x0000000000000001</code></td></tr><tr><th scope="row">B</th><td>64 bits</td><td><code>0x0000000000000001</code></td></tr></tbody></table></div><figcaption>Measured collision of exported block sequences, not a hash collision. A and B compare unequal in the actual library.</figcaption></figure><p>Moreover, copying the native word bytes into a file makes byte order and block width part of the accidental format. A format should explicitly define its length, ordering, version and, for application identity, the requirement catalog or schema that maps positions to meanings. Shrinking a bitset also discards removed bits; growing it again does not recover them [1].</p>
+<h2 id="format">A canonical wire contract</h2><p>The teaching format below deliberately limits the domain to 130 bits. Byte 0 identifies one fixed schema; byte 1 is the logical bit count. The following ceil(N/8) bytes encode bit i in the low-to-high order within byte floor(i/8). Unused high bits of the final byte must be zero. Total length is exactly 2 + ceil(N/8), at most 19 bytes. No checksum, authentication or catalog digest is included; a production format needs a separate versioned catalog identity and integrity policy.</p>
+<figure><strong>A: schema 1, one logical bit</strong><div class="wire" aria-label="Hexadecimal 01 01 01"><span class="byte head">01</span><span class="byte head">01</span><span class="byte">01</span></div><strong>B: schema 1, sixty-four logical bits</strong><div class="wire" aria-label="Hexadecimal 01 40 01 00 00 00 00 00 00 00"><span class="byte head">01</span><span class="byte head">40</span><span class="byte ">01</span><span class="byte ">00</span><span class="byte ">00</span><span class="byte ">00</span><span class="byte ">00</span><span class="byte ">00</span><span class="byte ">00</span><span class="byte ">00</span></div><figcaption>Dashed cells represent the schema and length fields. The two encodings cannot collide.</figcaption></figure>
+<p>The decoder validates the header, exact size and padding before allocating a local candidate. It publishes with a swap only on success. Malformed input returns false; allocation failures can throw and are not translated into that Boolean. Under the default allocator, the local candidate construction precedes any change to the output. This is not a claim of concurrent atomicity.</p><aside><strong>Proof sketch.</strong> For a fixed schema, equal valid encodings imply equal length by byte 1, then equal values of every logical bit by the positional rule. Conversely equal lengths and bits generate equal encodings. Zero padding prevents multiple representations of the same object. This reasoning is informal; no proof assistant was used.</aside>
+<h2 id="lab">Complete C++20 laboratory</h2><p>Save this complete laboratory as <code>lab.cpp</code>. Checks throw rather than relying on assertions disabled by Release builds. The encoder uses set-bit iteration; the oracle independently visits each logical bit through <code>test()</code> to compute each byte. The decoder uses indexed bit extraction.</p><pre tabindex="0"><code>#include &lt;boost/dynamic_bitset.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;iterator&gt;
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;span&gt;
+#include &lt;stdexcept&gt;
+#include &lt;vector&gt;
+using Bits = boost::dynamic_bitset&lt;std::uint64_t&gt;;
+using Byte = std::uint8_t;
+using Wire = std::vector&lt;Byte&gt;;
+void check(bool ok) { if (!ok) throw std::runtime_error("test failed"); }
+constexpr std::size_t limit = 130;
+constexpr Byte schema = 1;
+Wire encode(Bits const&amp; b) {
+    if (b.size() &gt; limit) throw std::length_error("too many bits");
+    Wire w(2 + (b.size() + 7) / 8, 0);
+    w[0] = schema;
+    w[1] = static_cast&lt;Byte&gt;(b.size());
+    for (auto i = b.find_first(); i != Bits::npos; i = b.find_next(i))
+        w[2 + i / 8] |= static_cast&lt;Byte&gt;(1u &lt;&lt; (i % 8));
+    return w;
+}
+bool decode(std::span&lt;Byte const&gt; w, Bits&amp; out) {
+    if (w.size() &lt; 2 || w[0] != schema || w[1] &gt; limit) return false;
+    std::size_t n = w[1];
+    if (w.size() != 2 + (n + 7) / 8) return false;
+    if (n % 8 &amp;&amp; (w.back() &gt;&gt; (n % 8)) != 0) return false;
+    Bits candidate(n);
+    for (std::size_t i = 0; i &lt; n; ++i)
+        if ((w[2 + i / 8] &gt;&gt; (i % 8)) &amp; 1u) candidate.set(i);
+    out.swap(candidate);
+    return true;
+}
+int main() {
+    Bits a(1, 1), b(64, 1);
+    std::vector&lt;std::uint64_t&gt; x, y;
+    boost::to_block_range(a, std::back_inserter(x));
+    boost::to_block_range(b, std::back_inserter(y));
+    check(x.size() == 1 &amp;&amp; x[0] == 1 &amp;&amp; x == y &amp;&amp; a != b &amp;&amp; encode(a) != encode(b));
+    std::size_t good = 0, bad = 0;
+    Bits sentinel(7, 85), out;
+    auto reject = [&amp;](Wire const&amp; w) {
+        out = sentinel;
+        check(!decode(w, out) &amp;&amp; out == sentinel);
+        ++bad;
+    };
+    auto trial = [&amp;](Bits const&amp; v) {
+        auto w = encode(v);
+        // Independent per-bit oracle for the canonical wire bytes.
+        check(w.size() == 2 + (v.size()+7)/8 &amp;&amp; w[0] == schema &amp;&amp; w[1] == v.size());
+        for (std::size_t j = 0; j &lt; (v.size()+7)/8; ++j) {
+            unsigned expected = 0;
+            for (unsigned k = 0; k &lt; 8; ++k) {
+                auto i = j*8+k;
+                if (i &lt; v.size() &amp;&amp; v.test(i)) expected += 1u &lt;&lt; k;
+            }
+            check(w[j+2] == expected);
+        }
+        out = sentinel;
+        check(decode(w, out) &amp;&amp; out == v &amp;&amp; encode(out) == w);
+        ++good;
+        auto m = w; m[0] = 2; reject(m);
+        m = w; m.pop_back(); reject(m);
+        m = w; m.push_back(0); reject(m);
+        m = w; m[1] = 131; reject(m);
+        if (v.size() % 8) {
+            m = w; m.back() |= static_cast&lt;Byte&gt;(1u &lt;&lt; (v.size()%8)); reject(m);
+        }
+    };
+    for (unsigned n = 0; n &lt;= 12; ++n)
+        for (unsigned mask = 0; mask &lt; (1u &lt;&lt; n); ++mask) trial(Bits(n, mask));
+    for (unsigned n : {63u,64u,65u,127u,128u,129u,130u}) {
+        Bits v(n); trial(v); v.set(); trial(v);
+        for (unsigned i = 0; i &lt; n; ++i) { v.reset(); v.set(i); trial(v); }
+    }
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; "; raw collision=" &lt;&lt; x[0]
+              &lt;&lt; "; accepted=" &lt;&lt; good &lt;&lt; "; rejected=" &lt;&lt; bad &lt;&lt; '\n';
+}</code></pre>
+<h2 id="results">Verification and limitations</h2><div class="table"><table><thead><tr><th scope="col">Requirement / test</th><th scope="col">Observed result per build</th></tr></thead><tbody><tr><th scope="row">Raw-block collision</th><td>Reproduced (both export word 1)</td></tr><tr><th scope="row">All bit patterns, lengths 0 through 12</th><td>8,191 accepted</td></tr><tr><th scope="row">Boundary lengths 63, 64, 65, 127, 128, 129, 130</th><td>720 accepted (all-zero, all-one, each singleton)</td></tr><tr><th scope="row">Canonical byte oracle and round trip</th><td>8,911 accepted, byte-for-byte re-encoding</td></tr><tr><th scope="row">Wrong schema, truncation, trailing byte, oversized length, nonzero tail padding where applicable</th><td>44,102 rejections; all preserve sentinel output</td></tr><tr><th scope="row">Release and UBSan Debug</th><td>CTest 1/1 passed in each; warnings treated as errors</td></tr></tbody></table></div>
+<pre tabindex="0"><code>Boost 1_83; raw collision=1; accepted=8911; rejected=44102</code></pre>
+<p>Environment: GCC 14.2, CMake 3.31.6, Ninja 1.12.1, installed Boost 1.83 headers, Linux. The initial Release build emitted GCC array-bounds diagnostics on the fixed one-word output iterator used for the block-export demonstration. I replaced it with vector back inserters and explicitly checked the block count and value; no warning suppression was used. Both final builds passed.</p><p>Review scope: bounded exhaustive tests, boundary singletons and two compiler configurations; not all 130-bit patterns, all possible malformed inputs, arbitrary allocation failures, fuzzing, formal proof, concurrency, performance, other architectures, big-endian hardware, independent human review, accessibility audit or WCET. The wire mapping is defined independently of host endianness, but cross-platform execution is still required. The example allocates memory using the default allocator. No allocation instrumentation or exception-disabled build was performed. The schema byte is a fixed format tag, not a globally unique requirement-catalog identifier.</p>
+<h2 id="integrate">Integration and licensing</h2><p>Install a Boost distribution with CMake package configuration. Save the following as <code>CMakeLists.txt</code> alongside the laboratory. Use the exact dependency version in your package lock or build manifest; the minimum in this example permits later versions. The tested API is the Boost 1.83 generation. Recent Boost documentation includes newer APIs; they are not assumed available in 1.83.</p><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(bitset_lab LANGUAGES CXX)
+find_package(Boost 1.83 CONFIG REQUIRED)
+add_executable(lab lab.cpp)
+target_compile_features(lab PRIVATE cxx_std_20)
+target_link_libraries(lab PRIVATE Boost::headers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME bitset_lab COMMAND lab)</code></pre>
+<pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+cmake -S . -B ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  "-DCMAKE_CXX_FLAGS=-fsanitize=undefined -fno-sanitize-recover=all"
+cmake --build ubsan
+ctest --test-dir ubsan -V</code></pre>
+<p>Boost.DynamicBitset is header-only, under Boost Software License 1.0 (not MIT), with Boost header dependencies. The license is permissive; retain applicable notices in source redistribution and inspect the dependency inventory. See [2–3]. No native runtime library was required by this example. Reserve can reduce reallocations but is not a hard capacity policy; construction, copies, growth and result objects can allocate. A fixed <code>std::bitset</code> or word array is a better baseline for an allocation-free RTOS path.</p>
+<h2 id="dotnet">Should this be ported to .NET 11?</h2><aside><strong>Recommendation: adapt concepts, not a full port.</strong> The managed ecosystem already provides dense mutable bit vectors and efficient machine-word operations. A specialized typed, bounded bitmap with an explicit serialization and catalog contract might still be worth implementing.</aside>
+<div class="table"><table><thead><tr><th scope="col">Candidate</th><th scope="col">Capabilities / maturity</th><th scope="col">Limits / licensing</th></tr></thead><tbody><tr><th scope="row">System.Collections.BitArray [5]</th><td>Longstanding framework class; runtime Length, logical operations, shifts, copy and all/any predicates.</td><td>Mutable managed storage; no caller-owned storage contract. Standard framework implementation, MIT-licensed runtime.</td></tr><tr><th scope="row">System.Numerics.BitOperations [6]</th><td>Framework popcount and trailing-zero count; useful for word-level scanning with Span&lt;ulong&gt;.</td><td>Primitives only, not a collection. Same runtime licensing.</td></tr><tr><th scope="row">BitCollections 1.0.1 [7]</th><td>MIT package with immutable BitSet, mutable BitArrayNeo and enumeration of active indices. Published Jan 2021; older framework targets.</td><td>Maintainer lists missing operations; current maintenance and Native AOT suitability not established.</td></tr><tr><th scope="row">Bodu BitSet [9]</th><td>Documented growable set with Java-like semantics and enumeration.</td><td>Implicit growth and out-of-range reads differ from fixed-universe semantics. Package/license and AOT were not qualified; not a recommended dependency yet.</td></tr></tbody></table></div>
+<p>No maintained literal C# port of Boost.DynamicBitset was verified in this limited search, and none is necessary for ordinary bit arrays. A new library could differentiate through a typed catalog identity (for instance <code>CoverageSet&lt;TRequirementCatalog&gt;</code>), a fixed capacity, caller-owned storage, nonallocating set-bit enumeration, canonical bytes, and explicit mismatch errors. Consider compressed representations separately if sparsity dominates. The implementation should forbid mixing catalog versions even when the lengths match.</p><h3>Illustrative C# span decoder (not built)</h3><p>This is a proposed compatible decoder using three temporary stack words and a caller-provided destination. It handles overlap by staging before publication; it clears all supplied destination words on success. On rejection, output words remain unchanged, but the out length is set to zero by contract. No .NET SDK was available, so this code was reviewed by inspection only.</p><pre tabindex="0"><code>using System;
+using System.Numerics;
+
+public static class CoverageCodec
+{
+    // Fixed schema 1; destination contains 64-bit logical words.
+    // On false, destination remains unchanged; on success its
+    // entire capacity is zeroed before setting decoded bits.
+    public static bool TryDecode(
+        ReadOnlySpan&lt;byte&gt; wire, Span&lt;ulong&gt; destination,
+        out int length)
+    {
+        length = 0;
+        if (wire.Length &lt; 2 || wire[0] != 1 || wire[1] &gt; 130)
+            return false;
+        int n = wire[1];
+        if (wire.Length != 2 + (n + 7) / 8 ||
+            destination.Length &lt; (n + 63) / 64 ||
+            ((n &amp; 7) != 0 &amp;&amp; (wire[^1] &gt;&gt; (n &amp; 7)) != 0))
+            return false;
+        // Stage before writing, even if caller aliases the buffers.
+        Span&lt;ulong&gt; stage = stackalloc ulong[3];
+        stage.Clear();
+        for (int i = 0; i &lt; n; ++i)
+            if ((wire[2 + i / 8] &amp; (1 &lt;&lt; (i % 8))) != 0)
+                stage[i / 64] |= 1UL &lt;&lt; (i % 64);
+        destination.Clear();
+        stage[..((n + 63) / 64)].CopyTo(destination);
+        length = n;
+        return true;
+    }
+
+    public static int CountWord(ulong word) =&gt;
+        BitOperations.PopCount(word);
+}</code></pre>
+<p>These ordinary span and arithmetic operations are plausible Native AOT building blocks, not proof of AOT readiness. Use a .NET 11 executable test project, publish per RID with <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code>, repeat on Windows, run the published binaries against the C++ fixture corpus and treat trim/AOT warnings as qualification failures. Test allocation after initialization, invalid lengths, aliasing and tail masks. For C# word shifts, explicitly special-case a full 64-bit mask because shift counts are masked by the language. See [8].</p><p>Estimated engineering effort (not measured): 1–2 days for a BitArray/Span prototype; 1–3 weeks for a narrow typed bitmap package with cross-language vectors, property testing, allocation measurements and AOT CI; several additional weeks for broad API parity and performance tuning. Independent implementation under MIT is feasible; if copying Boost code, retain its BSL terms and notices rather than treating the original as MIT. Do not start a full port without measuring an actual deficiency in existing APIs.</p>
+<h2 id="applications">Engineering applications</h2><div class="table"><table><thead><tr><th scope="col">Domain</th><th scope="col">Proposed application</th></tr></thead><tbody><tr><th scope="row">RISCue RTOS</th><td>Generated static ready sets or event subscriptions; fixed target words, host-side reference.</td></tr><tr><th scope="row">VeloSim / state machines</th><td>Dirty-node sets, enabled transitions, canonical stable ordering of event indices.</td></tr><tr><th scope="row">Requirements traceability</th><td>Coverage sets tied to immutable catalog versions; reject catalog mismatch before set algebra.</td></tr><tr><th scope="row">CMake/Ninja</th><td>Generate a catalog and its mapping at build time; compare deterministic artifacts.</td></tr><tr><th scope="row">Scientific computing</th><td>Dense fingerprints and feature sets; consider sparse alternatives for large domains.</td></tr></tbody></table></div><p><strong>Verified downstream adoption:</strong> RDKit's published C++ source for <code>ExplicitBitVect</code> includes Boost.DynamicBitset and stores its dense bit vector using it [4]. This establishes real implementation use in cheminformatics, not adoption by the projects proposed above.</p>
+<h2 id="references">Primary references</h2><ol><li id="r1"><a href="https://www.boost.org/doc/libs/1_83_0/libs/dynamic_bitset/dynamic_bitset.html">Boost 1.83 DynamicBitset reference (tested generation)</a></li><li id="r2"><a href="https://www.boost.org/library/latest/dynamic_bitset/">Boost project page and release documentation</a></li><li id="r3"><a href="https://github.com/boostorg/dynamic_bitset">Boost source and license</a></li><li id="r4"><a href="https://www.rdkit.org/docs/cppapi/ExplicitBitVect_8h_source.html">RDKit ExplicitBitVect source</a></li><li id="r5"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.collections.bitarray?view=net-11.0">Microsoft BitArray API (.NET 11)</a></li><li id="r6"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.bitoperations">Microsoft BitOperations API</a></li><li id="r7"><a href="https://www.nuget.org/packages/BitCollections">BitCollections package, license and maintainer description</a></li><li id="r8"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment</a></li><li id="r9"><a href="https://bslater.github.io/bodu/api/Bodu.Collections.Specialized.BitSet.html">Bodu BitSet API (different growable-set semantics)</a></li></ol><p>Sources consulted December 13, 2026. Version numbers refer to the observed documentation or tested installed package, not a claim of latest release.</p><footer>Editorial conclusion: preserve logical size, index mapping and canonical encoding separately. Reviewed by the author for API semantics and test scope; not independently certified.</footer></main></body></html>
