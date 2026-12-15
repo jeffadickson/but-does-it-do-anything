@@ -1,0 +1,149 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GMP — Exact arithmetic is not correct rounding | Daily Library Deep Dive</title><style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--paper:#fff;--ink:#172b3a;--muted:#455b6d;--accent:#075d66;--line:#c7d4dd;--soft:#e8f4f2;--code:#142c3a;--ct:#edf7ff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,sans-serif}main,header,footer{max-width:960px;margin:auto;padding:1.5rem clamp(1rem,4vw,3rem)}header{padding-top:3rem}h1{font-size:clamp(2.2rem,6vw,4.1rem);line-height:1.08;letter-spacing:-.045em;margin:.5rem 0 1rem}h2{font-size:1.65rem;line-height:1.25;border-bottom:1px solid var(--line);padding-bottom:.5rem}h3{font-size:1.2rem}p{max-width:78ch}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.kicker{font-size:.85rem;letter-spacing:.13em;text-transform:uppercase;font-weight:700;color:var(--accent)}.lede{font-size:1.2rem;color:var(--muted)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem}.metric,nav,.note{background:var(--paper);border:1px solid var(--line);border-radius:.7rem;padding:1rem}.metric strong{display:block;font-size:2rem;line-height:1.2;color:var(--accent)}nav ol{columns:2;column-gap:2rem}nav li{break-inside:avoid}section{margin:2.7rem 0;scroll-margin-top:1rem}pre{overflow:auto;background:var(--code);color:var(--ct);border-radius:.5rem;padding:1rem;font-size:.85rem;line-height:1.55;tab-size:4}code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}pre code{overflow-wrap:normal}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--paper);font-size:.95rem}th,td{text-align:left;vertical-align:top;padding:.65rem;border-bottom:1px solid var(--line)}th{background:var(--soft)}.note{border-left:4px solid var(--accent)}figure{margin:1rem 0;background:var(--paper);padding:1rem;border:1px solid var(--line);border-radius:.7rem}figcaption,.small{font-size:.9rem;color:var(--muted)}svg{width:100%;height:auto;display:block}svg text{fill:var(--ink);font-family:system-ui,sans-serif}footer{border-top:1px solid var(--line)}@media(max-width:580px){nav ol{columns:1}th,td{min-width:100px}}@media(prefers-color-scheme:dark){:root{--bg:#101c25;--paper:#172b36;--ink:#ecf2f5;--muted:#b9ccd6;--accent:#86ddd0;--line:#395463;--soft:#23444a;--code:#09161e;--ct:#edf7ff}}@media print{body{background:white;color:black}header,main,footer{max-width:none;padding:0}pre{white-space:pre-wrap;background:#eee;color:black;font-size:9pt}nav{display:none}a{color:black}figure,table{break-inside:avoid}}</style></head><body>
+<header><p class="kicker">Daily Library Deep Dive · 15 December 2026 · No. 58 directory sequence</p><h1>GMP: Exact arithmetic is not correct rounding</h1><p class="lede">A C++20 laboratory for arbitrary-precision rational arithmetic, IEEE 754 rounding and trustworthy calibration reference models.</p><p class="small">GNU MP 6.3.0 · C++ class interface · LGPL-3.0-or-later or GPL-2.0-or-later · host-side verification</p><div class="metrics"><div class="metric"><strong>11,133</strong>accepted oracle comparisons per build</div><div class="metric"><strong>3,430</strong>normal-range truncation differences per build</div><div class="metric"><strong>2</strong>range rejections preserving output</div></div></header>
+<main id="main"><nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#library">The library</a></li><li><a href="#canonical">Canonical form</a></li><li><a href="#rounding">Rounding is a contract</a></li><li><a href="#calibration">Calibration case study</a></li><li><a href="#algorithm">An exact rounding oracle</a></li><li><a href="#evidence">Experimental evidence</a></li><li><a href="#reproduce">Reproduce the laboratory</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Engineering applications</a></li><li><a href="#limits">Qualification limits</a></li><li><a href="#references">Primary references</a></li></ol></nav>
+<section id="library"><h2>1. The library</h2><p>GNU MP is a mature native arithmetic engine for integers, rationals and arbitrary-precision floating-point calculations. Its C++ interface exposes RAII value types: <code>mpz_class</code> (integers), <code>mpq_class</code> (rationals) and <code>mpf_class</code> (floating point). Arithmetic expressions use template machinery to avoid some intermediate allocations; compound expressions can still require temporaries. The C++ interface is built over the C implementation and linked against gmpxx and gmp. <a href="#r1">[1]</a> <a href="#r2">[2]</a></p><p>GMP chooses algorithms according to operand size and has architecture-specific kernels. For this article, its important feature is exact rational arithmetic rather than throughput. Unlike a fixed-point or arbitrary-precision floating representation, a rational numerator/denominator can represent 1/3 exactly. This is useful for independent calibration oracles and symbolic computation. It is not a promise of bounded memory, fixed latency or correct rounding when converting out of the exact domain.</p><h3>Verified downstream integration</h3><p>CGAL supplies a traits adaptation for GMP's actual <code>mpq_class</code> in <code>CGAL/gmpxx.h</code>, enabling the type to satisfy CGAL's exact field and fraction concepts. This is documented downstream integration, not a claim about deployment at a particular customer. <a href="#r7">[7]</a></p><h3>License and maintenance</h3><p>The GMP library offers LGPL v3 or GPL v2, including the respective later-version options; its tests and demos have separate GPL terms. Review redistribution obligations for the chosen linkage and distribution model. <a href="#r8">[8]</a> The upstream homepage lists 6.3.0 and describes disruption to its website and repository access; pin source and check security notices before adoption. The installed library used today is 6.3.0.</p></section>
+<section id="canonical"><h2>2. Exact values still require canonical representation</h2><p>GMP's rational operations require a positive nonzero denominator and a coprime numerator and denominator. Zero is normalized to 0/1. Constructors taking a numerator and denominator do not necessarily normalize them; the caller is responsible. <a href="#r3">[3]</a> <a href="#r4">[4]</a> <a href="#r6">[6]</a></p><pre tabindex="0"><code>mpq_class q(2, 4);    // Observed stored representation: 2/4
+q.canonicalize();    // Observed stored representation: 1/2
+mpq_class r = q + mpq_class(1, 3); // 5/6</code></pre><p>The laboratory checked the two stored representations before and after canonicalization. It deliberately did not run arithmetic on a noncanonical value, because that would violate the API precondition. A public adapter should reject a zero denominator before canonicalizing, impose input size limits where needed, and prevent mutable references from escaping. Allocation failure is not covered by the experiment.</p></section>
+<section id="rounding"><h2>3. Rounding is a separate contract</h2><p>GMP's rational-to-double conversion rounds toward zero in the representable normal range. Double-to-rational conversion instead captures the exact stored binary value. <a href="#r5">[5]</a> Consequently, <code>mpq_class(0.1)</code> is not the same number as <code>mpq_class(1,10)</code>. A decimal source quantity must be parsed as decimal, not first converted to binary64.</p>
+<figure><svg viewBox="0 0 740 210" role="img" aria-labelledby="round-title round-desc"><title id="round-title">Exact one tenth between adjacent doubles</title><desc id="round-desc">The exact value lies nearer the upper double. Truncation selects the lower double; nearest-even selects the upper double.</desc><line x1="80" y1="106" x2="660" y2="106" stroke="currentColor" stroke-width="2"/><g stroke="#158577" stroke-width="3"><line x1="130" y1="90" x2="130" y2="122"/><line x1="610" y1="90" x2="610" y2="122"/></g><line x1="418" y1="74" x2="418" y2="130" stroke="#b96d10" stroke-width="3"/><g font-size="16" text-anchor="middle"><text x="130" y="45">Toward zero</text><text x="610" y="45">Nearest</text><text x="418" y="66">1/10</text><text x="130" y="150">…9999</text><text x="610" y="150">…999A</text><text x="370" y="190">Adjacent binary64 encodings</text></g></svg><figcaption>Position of 1/10 is 60% of the interval between these adjacent encodings. The nearest value is the upper endpoint, not the truncation result.</figcaption></figure>
+<div class="table-wrap"><table><thead><tr><th scope="col">Operation</th><th scope="col">Actual encoding</th><th scope="col">Policy</th></tr></thead><tbody><tr><td>GMP get_d(1/10)</td><td><code>3fb9999999999999</code></td><td>Toward zero</td></tr><tr><td>Nearest-even reference</td><td><code>3fb999999999999a</code></td><td>Closest binary64</td></tr></tbody></table></div><p>The difference is one representable step. It is not a GMP defect. For extreme underflow or overflow, GMP's documentation also describes platform-dependent behavior; this lab does not use get_d as an extreme-value oracle. <a href="#r5">[5]</a></p></section>
+<section id="calibration"><h2>4. Calibration: a concrete counterexample</h2><p>For endpoints y₀ = −2<sup>53</sup>, y₁ = 1 and t = 1/2, the mathematical midpoint is −9007199254740991/2, exactly representable as binary64. The ordinary expression <code>y0 + t * (y1 - y0)</code> rounds the difference first and misses the exact midpoint.</p><div class="table-wrap"><table><thead><tr><th scope="col">Evaluation</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Ordinary binary64, contraction disabled</td><td>−4503599627370496</td></tr><tr><td>Exact GMP rational midpoint</td><td>−9007199254740991/2</td></tr><tr><td>Round once, nearest-even</td><td>−4503599627370495.5</td></tr></tbody></table></div><p>This reproduces the arithmetic counterexample relevant to RegForge interpolation; it does not establish a failure in the current RegForge engine, which was not inspected or executed in this run. Exact arithmetic is appropriate for golden-vector generation, not necessarily for every runtime interpolation.</p></section>
+<section id="algorithm"><h2>5. An exact finite binary64 rounding oracle</h2><p>The reference algorithm searches the ordered positive finite IEEE 754 encodings, converting each candidate into an exact GMP rational. For positive binary64 encodings on the tested architecture, unsigned integer order equals numerical order. The search identifies the largest representable value not exceeding the exact magnitude. If it is not an exact match, its immediate successor is the only other possible nearest candidate. Compare the two distances as exact rationals, selecting the even significand on a tie; restore the sign.</p><p>At most 63 binary-search iterations are required. This bounds the count of comparisons, not their arbitrary-precision cost. It includes subnormals and signed zero for negative nonzero inputs that round to zero. Exact rational zero is returned as positive zero. Inputs whose magnitude exceeds maximum finite are explicitly rejected, even if IEEE rounding would round some such values back to maximum finite. This is a finite-only application policy, not a complete IEEE overflow implementation.</p><div class="note"><strong>Proof outline, not machine checked.</strong> Maintain a closed interval containing the greatest encoding whose value is at most the magnitude. The upper-midpoint update preserves the invariant and strictly reduces interval length. At termination the next encoding, if needed, brackets the exact value. Monotonicity excludes every other encoding from being closer. The low bit of the encoding is the low bit of the significand, including at exponent boundaries. Sign symmetry finishes the argument. Requires conventional binary64 bit layout, canonical rational input and exact conversion of finite double candidates.</div></section>
+<section id="evidence"><h2>6. Experimental evidence</h2><p>Independent expected results were produced with CPython Fraction and its conversion to float, without using GMP. A deterministic seed selected 1,000 positive finite encoding anchors in addition to 13 deliberately chosen edge anchors. Each adjacent interval was sampled at both endpoints, quarter points and midpoint, for both signs. Another 1,000 rational values and five zero/range cases were added. The 11,135 rows are cases, not necessarily distinct rational values.</p><div class="table-wrap"><table><thead><tr><th scope="col">Check</th><th scope="col">Release</th><th scope="col">UBSan debug</th></tr></thead><tbody><tr><td>Canonicalization, one-tenth, calibration assertions</td><td>Pass</td><td>Pass</td></tr><tr><td>Bit-exact accepted vector matches</td><td>11,133</td><td>11,133</td></tr><tr><td>Range rejection and unchanged output</td><td>2</td><td>2</td></tr><tr><td>Normal-range get_d differences from nearest</td><td>3,430</td><td>3,430</td></tr><tr><td>CTest</td><td>1/1</td><td>1/1</td></tr></tbody></table></div><p>GCC 14.2.0, GMP 6.3.0, CMake 3.31.6, Ninja 1.12.1. Warnings as errors, contraction off and no fast-math. UBSan instrumented the C++ translation unit, not precompiled GMP. Counts are repeated across configurations, not independent unique inputs. The 3,430 differences are not an error rate for general workloads.</p></section>
+<section id="reproduce"><h2>7. Reproduce the laboratory</h2><p>Save the following three files into an empty directory. Install a C++20 compiler, GMP development headers/libraries, CMake, Ninja and Python 3. The tested environment used the system GMP package. On Debian-family systems the development package is <code>libgmp-dev</code>. This CMake file finds installed libraries rather than downloading them.</p><h3>lab.cpp — complete compiled harness</h3><pre tabindex="0"><code>#include &lt;gmpxx.h&gt;
+#include &lt;bit&gt;
+#include &lt;cstdint&gt;
+#include &lt;cmath&gt;
+#include &lt;limits&gt;
+#include &lt;iostream&gt;
+#include &lt;fstream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+using U = std::uint64_t;
+constexpr U maxbits = 0x7fefffffffffffffULL;
+constexpr U signbit64 = 0x8000000000000000ULL;
+static_assert(sizeof(double)==8 &amp;&amp; std::numeric_limits&lt;double&gt;::is_iec559 &amp;&amp;
+              std::numeric_limits&lt;double&gt;::digits==53 &amp;&amp; std::numeric_limits&lt;double&gt;::max_exponent==1024);
+static void check(bool ok) { if (!ok) throw std::runtime_error("check failed"); }
+static double as_double(U b) { return std::bit_cast&lt;double&gt;(b); }
+static U bits(double x) { return std::bit_cast&lt;U&gt;(x); }
+// Finite-only policy: reject magnitudes above max finite, preserve output.
+// Precondition: q is canonical. Exact zero maps to +0.
+bool nearest_finite(const mpq_class&amp; q, double&amp; out) {
+    bool neg = q &lt; 0;
+    mpq_class a = neg ? mpq_class(-q) : q;
+    if (a &gt; mpq_class(as_double(maxbits))) return false;
+    U lo=0, hi=maxbits;
+    while (lo &lt; hi) {
+        U m = lo + (hi-lo+1)/2;
+        if (mpq_class(as_double(m)) &lt;= a) lo=m;
+        else hi=m-1;
+    }
+    U chosen=lo;
+    mpq_class lower(as_double(lo));
+    if (lower != a) {
+        check(lo &lt; maxbits);
+        mpq_class upper(as_double(lo+1));
+        mpq_class dl=a-lower, du=upper-a;
+        if (du &lt; dl || (du==dl &amp;&amp; (lo&amp;1))) chosen=lo+1;
+    }
+    out=as_double(chosen | (neg ? signbit64 : 0));
+    return true;
+}
+int main(int argc, char** argv) {
+    check(argc==2);
+    std::cout &lt;&lt; "GMP " &lt;&lt; gmp_version &lt;&lt; '\n';
+    mpq_class raw(2,4); check(raw.get_str()=="2/4");
+    raw.canonicalize(); check(raw.get_str()=="1/2");
+    mpq_class tenth(1,10);
+    double d=0; check(nearest_finite(tenth,d));
+    check(bits(tenth.get_d())==0x3fb9999999999999ULL);
+    check(bits(d)==0x3fb999999999999aULL);
+    double y0=-0x1p53, y1=1;
+    double naive=y0+0.5*(y1-y0);
+    mpq_class exact=(mpq_class(y0)+mpq_class(y1))/2;
+    check(exact.get_str()=="-9007199254740991/2");
+    check(nearest_finite(exact,d));
+    check(d==-4503599627370495.5 &amp;&amp; naive==-4503599627370496.0);
+    std::ifstream in(argv[1]); check(bool(in));
+    std::string n,den,expected; unsigned accepted=0,rejected=0,different=0;
+    while (in &gt;&gt; n &gt;&gt; den &gt;&gt; expected) {
+        mpq_class q{mpz_class(n,10),mpz_class(den,10)};
+        q.canonicalize();
+        double out=42; bool ok=nearest_finite(q,out);
+        if (expected=="reject") { check(!ok &amp;&amp; out==42); ++rejected; }
+        else {
+            check(ok &amp;&amp; bits(out)==std::stoull(expected,nullptr,16));
+            ++accepted;
+            // Only compare get_d within the normal finite range.
+            if (abs(q)&gt;=mpq_class(std::numeric_limits&lt;double&gt;::min()) &amp;&amp;
+                bits(q.get_d())!=bits(out)) ++different;
+        }
+    }
+    check(in.eof() &amp;&amp; !in.bad() &amp;&amp; accepted&gt;0 &amp;&amp; rejected&gt;0);
+    std::cout &lt;&lt; "accepted=" &lt;&lt; accepted &lt;&lt; " rejected=" &lt;&lt; rejected
+              &lt;&lt; " normal-range get_d differs=" &lt;&lt; different &lt;&lt; '\n';
+}</code></pre><h3>vectors.py — independent corpus generator</h3><pre tabindex="0"><code>from fractions import Fraction as F
+import random, struct, sys
+rng=random.Random(20261215)
+MAX=0x7fefffffffffffff
+
+def fl(b): return struct.unpack('&gt;d', struct.pack('&gt;Q',b))[0]
+def bits(x): return struct.unpack('&gt;Q',struct.pack('&gt;d',x))[0]
+def write(q):
+    expected='reject' if abs(q)&gt;F(fl(MAX)) else f'{bits(float(q)):016x}'
+    print(q.numerator,q.denominator,expected)
+
+write(F(0)); write(F(fl(MAX))); write(-F(fl(MAX)))
+write(F(fl(MAX))+1); write(-F(fl(MAX))-1)
+# Adjacent float pairs including subnormal/normal and binade boundaries.
+anchors=[0,1,2,3,0xffffffffffffe,0xfffffffffffff,
+         0x10000000000000,0x10000000000001,
+         0x3fefffffffffffff,0x3ff0000000000000,
+         0x433fffffffffffff,0x4340000000000000,MAX-1]
+anchors += [rng.randrange(MAX) for _ in range(1000)]
+for b in anchors:
+    a,z=F(fl(b)),F(fl(b+1))
+    for t in (F(0),F(1,4),F(1,2),F(3,4),F(1)):
+        q=a+(z-a)*t
+        write(q); write(-q)
+for _ in range(1000):
+    q=F(rng.randrange(-10**30,10**30),rng.randrange(1,10**30))
+    write(q)</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(gmp_rounding_lab LANGUAGES CXX)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_path(GMPXX_INCLUDE gmpxx.h REQUIRED)
+find_library(GMPXX_LIBRARY gmpxx REQUIRED)
+find_library(GMP_LIBRARY gmp REQUIRED)
+add_executable(lab lab.cpp)
+target_include_directories(lab PRIVATE ${GMPXX_INCLUDE})
+target_link_libraries(lab PRIVATE ${GMPXX_LIBRARY} ${GMP_LIBRARY})
+target_compile_features(lab PRIVATE cxx_std_20)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -Wall -Wextra -Werror -ffp-contract=off -fno-fast-math)
+endif()
+enable_testing()
+add_test(NAME rounding COMMAND lab ${CMAKE_CURRENT_BINARY_DIR}/vectors.txt)</code></pre><h3>Build and execute</h3><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+python3 vectors.py &gt; release/vectors.txt
+cmake --build release
+ctest --test-dir release -V
+
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all"
+python3 vectors.py &gt; debug/vectors.txt
+cmake --build debug
+ctest --test-dir debug -V</code></pre><h3>Observed output (both configurations)</h3><pre tabindex="0"><code>GMP 6.3.0
+accepted=11133 rejected=2 normal-range get_d differs=3430
+100% tests passed, 0 tests failed out of 1</code></pre><p>Corpus is trusted test data. Its input-reading loop is not a hardened rational parser; no claim is made about hostile or malformed corpus files.</p></section>
+<section id="dotnet"><h2>8. Should this be ported to .NET 11?</h2><p><strong>Recommendation: use an existing solution, and adapt the exact-rounding acceptance contract.</strong> A comprehensive GMP port is not justified until the existing managed and native options have been independently compared.</p><div class="table-wrap"><table><thead><tr><th scope="col">Option</th><th scope="col">Capabilities and maturity</th><th scope="col">License and AOT</th></tr></thead><tbody><tr><td>System.Numerics.BigInteger <a href="#r9">[9]</a></td><td>Framework arbitrary-precision integer, GCD, modular exponentiation, generic math. Requires a rational adapter and explicit conversion contract.</td><td>.NET runtime MIT; suitable starting point, no AOT build run.</td></tr><tr><td>Rationals 2.3.0 <a href="#r10">[10]</a></td><td>BigInteger-backed rational arithmetic, canonicalization; established package, listed release November 2023.</td><td>MIT; conversion accuracy and AOT untested.</td></tr><tr><td>PeterO.Numbers 1.8.2 <a href="#r11">[11]</a> <a href="#r12">[12]</a></td><td>Extended rational, integer and decimal/binary floating-point types. ERational.ToDoubleBits documents nearest-even; rationals do not automatically reduce. Listed package July 2021.</td><td>NuGet CC0-1.0; AOT and edge behavior untested.</td></tr><tr><td>Sdcb.Arithmetic 2.0.0 <a href="#r13">[13]</a></td><td>Pure managed BigInt, canonical BigRational, BigFloat and fixed extended precision. November 9, 2026 release. Maintainer advertises correct rounding, SIMD and GMP/MPFR differential tests. Young package; no independent performance evidence obtained.</td><td>MIT; targets net10.0, maintainer states AOT support, net11.0 not executed.</td></tr><tr><td>Sdcb.Arithmetic.Gmp 6.3.0 <a href="#r14">[14]</a></td><td>Actual native GMP bindings for integer and rational operations. Useful for matching native implementation behavior, not an independent oracle.</td><td>MIT wrapper plus LGPL native runtime packages; qualify native loader, ABI, lifetime and redistribution on each RID.</td></tr></tbody></table></div><h3>The most interesting new candidate</h3><p>Sdcb.Arithmetic 2.0.0 is especially relevant: a recent independent managed implementation that addresses much of the very gap a GMP port would target. Its package documents a canonical rational type and a correctly rounded ToDouble conversion. Do not assume those claims imply qualification; run the same bit-level vectors, audit implementation and dependencies, and benchmark integer multiplication, GCD, modular exponentiation and conversion before adopting it. The package's performance claims are maintainer results, not measurements from this laboratory.</p><h3>Illustrative C# probe (not compiled)</h3><pre tabindex="0"><code>using System;
+using Sdcb.Arithmetic;
+
+var q = new BigRational(1, 10);
+double x = q.ToDouble();
+if (BitConverter.DoubleToInt64Bits(x) != 0x3fb999999999999aL)
+    throw new Exception("Nearest-even mismatch");</code></pre><p>Use the existing rational API where it meets the contract. For independent tests, a small BigInteger-only implementation can decode finite binary64 into an exact numerator/denominator, compare by cross multiplication, and search the same encoding domain. Use a constructor that enforces denominator validity and canonical form. Separate exact values from rounded engineering units via types and return an explicit range error rather than silently selecting infinity. This binary-search oracle is deliberately not performance optimized.</p><h3>Qualification plan and effort</h3><p>Estimated engineering effort: 1–3 days for the comparative prototype; 1–3 weeks for a portable reference package with independent golden vectors and AOT CI; months or years for GMP-scale breadth and tuned kernels. These are estimates, not measurements. For Native AOT, create a net11.0 console project, reference pinned package versions and publish for each target RID using <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code>, repeating on Windows and ARM64 where applicable. Inspect trim/AOT warnings and execute the same vectors in the published binary. Native AOT imposes restrictions on reflection and dynamic code, and it does not remove dynamic allocations from arbitrary-precision arithmetic. <a href="#r15">[15]</a> No .NET SDK was available today.</p></section>
+<section id="applications"><h2>9. Engineering applications (proposed)</h2><p><strong>RegForge:</strong> generate rational interpolation/inversion golden vectors, preserve the distinction between decimal inputs and exact binary64 values, include midpoint ties, extreme scales and a documented overflow policy. <strong>CA4096:</strong> evaluate GMP modular arithmetic as a reference for ordinary integer factor/certificate work, but do not confuse integer multiplication with carry-less polynomial multiplication over GF(2); retain an independent polynomial oracle. <strong>VeloSim:</strong> compare exact rational time against rounded event timestamps and specify tie ordering. <strong>RISCue:</strong> generate static fixed-point calibration or cadence tables on the host rather than introducing dynamically allocated GMP into real-time paths. <strong>State machines:</strong> test threshold transitions with adjacent floats and rational ground truth. <strong>Lean:</strong> formalize the monotone search and nearest-neighbor theorem, then separately connect it to machine bit layouts and GMP's exact conversion semantics. None of these proposed integrations was implemented today.</p></section>
+<section id="limits"><h2>10. Qualification limits and decisions</h2><p>This article focuses on correctness rather than speed. It was selected after checking the 57 preexisting DeepDives filenames, including prior Boost.Rational and Boost.Multiprecision articles; GMP's C++ interface and explicit output rounding are a distinct subject. The initial oneTBB candidate was abandoned because headers and libraries were absent and container DNS blocked downloading it. GMP was available locally.</p><p>Not established: formal proof, external human review, all binary64 encodings, all rationals, alternate floating-point layouts, all operating systems, floating-point exception modes, allocation limits or failure injection, concurrent use, benchmarking, hardened input validation, browser accessibility audit, .NET 11 compilation or AOT. The finite-only policy is intentionally stricter than general IEEE overflow rounding. The original GMP library was not sanitizer-instrumented. No claim of flight or safety qualification is made. Local Windows synchronization was unavailable.</p></section>
+<section id="references"><h2>11. Primary references</h2><p>Consulted December 15, 2026. Package versions and maintainer claims are as observed on the referenced pages; package maturity is distinct from verification.</p><ol><li id="r1"><a href="https://gmplib.org/">GMP official homepage and release information</a></li><li id="r2"><a href="https://gmplib.org/manual/C_002b_002b-Interface-General">GMP C++ interface and linkage</a></li><li id="r3"><a href="https://gmplib.org/manual/C_002b_002b-Interface-Rationals">GMP rational constructors and canonicalization</a></li><li id="r4"><a href="https://gmplib.org/manual/Rational-Number-Functions">GMP rational arithmetic contracts</a></li><li id="r5"><a href="https://gmplib.org/manual/Rational-Conversions">GMP rational conversions</a></li><li id="r6"><a href="https://gmplib.org/manual/Rational-Internals">GMP rational internals</a></li><li id="r7"><a href="https://doc.cgal.org/6.2/Number_types/classmpq__class.html">CGAL documentation for GMP C++ rational adaptation</a></li><li id="r8"><a href="https://github.com/alisw/GMP/blob/master/doc/gmp.info-1">GNU GMP licensing text (mirror)</a></li><li id="r9"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger?view=net-11.0">Microsoft BigInteger API for .NET 11</a></li><li id="r10"><a href="https://www.nuget.org/packages/Rationals">Rationals package</a></li><li id="r11"><a href="https://www.nuget.org/packages/PeterO.Numbers/">PeterO.Numbers package</a></li><li id="r12"><a href="https://peteroupc.github.io/Numbers/docs/PeterO.Numbers.ERational.html">PeterO ERational API</a></li><li id="r13"><a href="https://www.nuget.org/packages/Sdcb.Arithmetic/2.0.0">Sdcb.Arithmetic managed implementation, version 2.0.0</a></li><li id="r14"><a href="https://www.nuget.org/packages/Sdcb.Arithmetic.Gmp/">Sdcb.Arithmetic.Gmp native bindings</a></li><li id="r15"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment</a></li></ol></section></main><footer><p>Daily Library Deep Dive · Numerical engineering laboratory · 2026-12-15</p><p><a href="#main">Return to contents</a></p></footer></body></html>
