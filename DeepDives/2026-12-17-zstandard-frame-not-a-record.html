@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zstandard — A frame is not a record | December 17, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--paper:#fff;--ink:#172c3a;--muted:#455965;--accent:#075c74;--line:#cad6de;--code:#edf2f5;--mark:#f2e4c7}
+@media(prefers-color-scheme:dark){:root{--bg:#111c24;--paper:#192a35;--ink:#edf5f7;--muted:#b6c8d0;--accent:#87deeb;--line:#46606e;--code:#101b23;--mark:#473a24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1.04rem/1.65 system-ui,sans-serif}main{max-width:76rem;margin:auto;padding:clamp(1rem,4vw,3rem)}header,section,nav{background:var(--paper);border:1px solid var(--line);border-radius:1rem;padding:clamp(1rem,3vw,2rem);margin:1.1rem 0}h1{font-size:clamp(2rem,5vw,3.7rem);line-height:1.08;letter-spacing:-.04em;margin:.5rem 0}h2{line-height:1.25;font-size:clamp(1.45rem,3vw,2rem);margin-top:0}h3{line-height:1.3}p{max-width:80ch}a{color:var(--accent);text-underline-offset:.18em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.kicker{font-size:.85rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700}.lede{font-size:1.2rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.8rem}.metric{border:1px solid var(--line);border-radius:.6rem;padding:1rem}.metric strong{font-size:2rem;display:block;font-variant-numeric:tabular-nums;color:var(--accent)}small,figcaption{color:var(--muted)}pre{overflow:auto;padding:1rem;background:var(--code);border-radius:.5rem;font-size:.84rem;line-height:1.5;tab-size:4}code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}pre code{overflow-wrap:normal}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{border-bottom:1px solid var(--line);text-align:left;padding:.65rem;vertical-align:top}th{background:var(--code)}.scroll{overflow:auto}.note{background:var(--mark);padding:1rem;border-radius:.5rem}.skip{position:absolute;left:1rem;top:-5rem}.skip:focus{top:1rem;background:var(--paper);padding:.5rem}.diagram{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.diagram span{border:1px solid var(--line);border-radius:.5rem;padding:.6rem;flex:1;min-width:8rem}.diagram b{font-size:1.4rem}nav ol{columns:2;column-width:14rem}li{margin:.3rem 0}@media print{body,header,section,nav{background:white;color:black}main{padding:0}section{break-inside:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:black}.skip{display:none}}
+</style></head><body><a class="skip" href="#why">Skip to article</a><main>
+<header><div class="kicker">Daily library deep dive · <time datetime="2026-12-17">December 17, 2026</time></div><h1>Zstandard: A frame is not a record</h1><p class="lede">Lossless compression preserves bytes, not your protocol's message boundaries, memory budget or integrity policy.</p><p>Native C library, consumed from C++20 · libzstd 1.5.7 · BSD or GPLv2. This is deliberately a C-compatible dependency rather than a C++-native API; its practical C++ use and new .NET 11 framework support make it a useful choice today. Directory inventory: 59 earlier articles, including both ETL entries and LZ4; no dedicated Zstandard article found by filename. Today's focus is frame cardinality and output canonicalization, not a repeat of the LZ4 integrity experiment.</p>
+<div class="metrics"><div class="metric"><strong>771</strong>accepted round trips</div><div class="metric"><strong>50,825</strong>rejection checks</div><div class="metric"><strong>48,508</strong>proper prefixes rejected</div><div class="metric"><strong>2 / 2</strong>build configurations passed</div></div><small>Counts per build; generated cases include duplicates and are not an arbitrary-input coverage claim.</small></header>
+<nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#why">Why Zstandard</a></li><li><a href="#frames">A frame is not a record</a></li><li><a href="#contract">A strict decoder</a></li><li><a href="#lab">Reproducible C++20 laboratory</a></li><li><a href="#results">Results and review</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Practical applications</a></li><li><a href="#limits">Tradeoffs and remaining qualification</a></li><li><a href="#references">Primary references</a></li></ol></nav>
+<section id="why"><h2>1. Why Zstandard?</h2><p>Zstandard (zstd) is a general-purpose lossless compressor with a wide speed-versus-ratio range. It uses repeated-byte-sequence matching together with entropy coding (including Huffman and finite-state entropy coding). Independent frames let systems compress bounded records, parallelize work across independent units, or build an external seek index. There is no random access into an arbitrary compressed frame simply because it is a zstd frame.</p><p>For small, structurally similar records, a trained dictionary can exploit repetitions that would otherwise be absent from the individual message. Dictionary selection becomes part of the decoding contract. Record-by-record framing trades some compression efficiency and header overhead for bounded application units and simpler recovery. Larger windows can improve compression but increase working-memory needs. Compression level, CPU, input distribution and dictionary training all matter; no throughput benchmark was run here.</p><p><strong>Verified integration:</strong> RocksDB's own compression documentation describes zstd as a supported codec and recommends it for bottommost SST levels when additional compression is valuable [5]. Its configuration permits different compression policies across levels. This verifies an actual downstream integration, not a claim that a specific installation uses it. The upstream project also reports deployment at Meta [1]; that is a maintainer statement, not independently measured usage.</p></section>
+<section id="frames"><h2>2. A frame is not a record</h2><p>RFC 8878 permits concatenated frames; the logical decoded output is the concatenation of their contents [4]. Skippable frames carry metadata rather than decoded payload. A normal frame may omit the decoded length, and its content checksum is optional. This is legitimate format behavior, not an error.</p><figure><div class="diagram"><span>Frame A<br><strong>01 02 03</strong><br>Declared length 3</span><b aria-hidden="true">+</b><span>Frame B<br><strong>04 05</strong><br>Declared length 2</span><b aria-hidden="true">→</b><span>One-shot decoded output<br><strong>01 02 03 04 05</strong><br>Length 5</span></div><figcaption>Measured: ZSTD_getFrameContentSize on the concatenation reports 3; ZSTD_decompress with sufficient output space returns 5.</figcaption></figure><p>Using the first frame's content size as the total message size is wrong. A small output buffer may make multi-frame input fail, but that is not a reliable framing policy; an extra empty frame might produce no extra bytes. A protocol demanding exactly one frame must check extent independently.</p><div class="scroll"><table><thead><tr><th scope="col">API</th><th scope="col">What it tells you</th><th scope="col">What it cannot establish</th></tr></thead><tbody><tr><td><code>ZSTD_getFrameContentSize</code></td><td>First frame's declared decoded length, unknown or error</td><td>Total concatenated length, authenticity, actual valid payload</td></tr><tr><td><code>ZSTD_findFrameCompressedSize</code></td><td>Extent of first frame, or error</td><td>Decoded data integrity; full acceptance</td></tr><tr><td><code>ZSTD_decompress</code></td><td>Decoded bytes or encoded error value</td><td>Exactly one frame, application schema, authenticated sender</td></tr></tbody></table></div><p>Check the content-size sentinels explicitly; they are not ordinary <code>ZSTD_isError</code> return values [3]. Never allocate from an untrusted declared size before applying limits. A checksum, when present and verified, detects many accidental modifications but is not an authentication mechanism.</p></section>
+<section id="contract"><h2>3. A strict decoder</h2><p>Our deliberately small record envelope accepts at most 512 compressed bytes and 256 decoded bytes. It accepts one ordinary zstd frame, with an explicit known content size and exact input extent. Unknown-size and skippable frames are rejected even though they are legal zstd. Decompression occurs in a local record, not caller-visible output; successful decoding is followed by a length check and explicit clearing of unused output bytes before publication.</p><div class="diagram"><span>Bound input<br>Check magic</span><b aria-hidden="true">→</b><span>Bound declared size<br>Require one frame</span><b aria-hidden="true">→</b><span>Decode to staging<br>Check actual size</span><b aria-hidden="true">→</b><span>Clear unused tail<br>Publish on success</span></div><p class="note"><strong>Unexpected laboratory finding:</strong> the first optimized build failed the zero-tail invariant even though the logical output bytes and length were correct. Zero-initializing a destination does not establish preservation of bytes beyond the returned length within that destination. The final wrapper explicitly clears the tail. The exact internal cause was not instrumented; optimized copy paths are a plausible explanation, not a proven diagnosis. This was a wrapper assumption error, not evidence of a library out-of-bounds write.</p><p>The codec accepts checksum-free frames and does not enforce a dictionary identifier policy. Generated positive fixtures use checksums; a stricter production policy must explicitly parse and enforce these requirements or use appropriate versioned header APIs. The decoder is not a complete hostile-input resource defense: fixed output bounds are not a heap or time bound. For streaming, apply a supported window limit (e.g. the stable decompression parameter <code>ZSTD_d_windowLogMax</code> with streaming APIs), total compressed/decoded budgets, input-progress checks and a deadline appropriate to the host. Do not assume this streaming parameter constrains the one-shot implementation. For authenticity use a MAC or authenticated transport over the relevant record fields. Avoid compressing secret and attacker-controlled content together if compressed lengths are observable.</p></section>
+<section id="lab"><h2>4. Reproducible C++20 laboratory</h2><p>Save the following as <code>lab.cpp</code>. The test uses explicit assertions that remain active under release optimization; the comparison oracle is the original uncompressed fixture, not a second compressor. Prefix, checksum and framing mutants are constructed independently of the decoder's internal logic.</p><pre tabindex="0"><code>#include &lt;zstd.h&gt;
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstdlib&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;span&gt;
+#include &lt;vector&gt;
+#include &lt;algorithm&gt;
+#include &lt;source_location&gt;
+using Bytes = std::vector&lt;std::uint8_t&gt;;
+constexpr std::size_t limit = 256;
+struct Record {
+    std::array&lt;std::uint8_t, limit&gt; bytes{};
+    std::size_t size{};
+    bool operator==(const Record&amp;) const = default;
+};
+void require(bool ok, std::source_location loc = std::source_location::current()) { if (!ok) { std::cerr &lt;&lt; loc.line() &lt;&lt; " failed\n"; std::abort(); } }
+void checked(std::size_t n) { require(!ZSTD_isError(n)); }
+Bytes pack(std::span&lt;const std::uint8_t&gt; input, bool known = true) {
+    std::unique_ptr&lt;ZSTD_CCtx, decltype(&amp;ZSTD_freeCCtx)&gt; c(
+        ZSTD_createCCtx(), ZSTD_freeCCtx);
+    require(bool(c));
+    checked(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_checksumFlag, 1));
+    checked(ZSTD_CCtx_setParameter(c.get(), ZSTD_c_contentSizeFlag, known));
+    Bytes frame(ZSTD_compressBound(input.size()));
+    auto n = ZSTD_compress2(c.get(), frame.data(), frame.size(),
+                            input.data(), input.size());
+    checked(n); frame.resize(n); return frame;
+}
+// Restricted protocol: one ordinary frame, known size, no trailing bytes.
+// It does NOT require a checksum or forbid all dictionary-dependent frames.
+bool decode(std::span&lt;const std::uint8_t&gt; frame, Record&amp; out) {
+    if (frame.size() &lt; 4 || frame.size() &gt; 512 ||
+        frame[0] != 0x28 || frame[1] != 0xb5 ||
+        frame[2] != 0x2f || frame[3] != 0xfd) return false;
+    auto n = ZSTD_getFrameContentSize(frame.data(), frame.size());
+    if (n == ZSTD_CONTENTSIZE_ERROR || n == ZSTD_CONTENTSIZE_UNKNOWN ||
+        n &gt; limit) return false;
+    auto extent = ZSTD_findFrameCompressedSize(frame.data(), frame.size());
+    if (ZSTD_isError(extent) || extent != frame.size()) return false;
+    Record candidate{};
+    auto actual = ZSTD_decompress(candidate.bytes.data(), candidate.bytes.size(),
+                                  frame.data(), frame.size());
+    if (ZSTD_isError(actual) || actual != n) return false;
+    candidate.size = actual;
+    std::fill(candidate.bytes.begin()+actual,candidate.bytes.end(),0);
+    out = candidate; return true;
+}
+int main() {
+    Record sentinel{}; sentinel.bytes.fill(0xa5); sentinel.size = 17;
+    std::size_t accepted=0, rejected=0, cuts=0;
+    auto reject = [&amp;](const Bytes&amp; b) {
+        auto out=sentinel; require(!decode(b,out)); require(out==sentinel); ++rejected;
+    };
+    for (std::size_t n=0;n&lt;=limit;++n) {
+        for (unsigned mode=0;mode&lt;3;++mode) {
+            Bytes src(n);
+            for (std::size_t i=0;i&lt;n;++i)
+                src[i]=static_cast&lt;std::uint8_t&gt;(mode==0? 0 : mode==1? i : (i%7));
+            auto frame=pack(src); auto out=sentinel;
+            require(decode(frame,out)); require(out.size==n);
+            require(std::equal(src.begin(),src.end(),out.bytes.begin()));
+            require(std::all_of(out.bytes.begin()+n,out.bytes.end(),[](auto x){return x==0;}));
+            ++accepted;
+            for (std::size_t k=0;k&lt;frame.size();++k) {
+                reject(Bytes(frame.begin(),frame.begin()+k)); ++cuts;
+            }
+            auto corrupt=frame; corrupt.back()^=1; reject(corrupt);
+            auto trailing=frame; trailing.push_back(0); reject(trailing);
+            auto doubled=frame; doubled.insert(doubled.end(),frame.begin(),frame.end());
+            reject(doubled);
+        }
+    }
+    reject(pack(Bytes(257,42)));
+    auto unknown=pack(Bytes(32,42),false);
+    require(ZSTD_getFrameContentSize(unknown.data(),unknown.size())==ZSTD_CONTENTSIZE_UNKNOWN);
+    reject(unknown);
+    reject(Bytes{0x50,0x2a,0x4d,0x18,0,0,0,0}); // empty skippable frame
+    auto a=pack(Bytes{1,2,3}), b=pack(Bytes{4,5});
+    a.insert(a.end(),b.begin(),b.end());
+    require(ZSTD_getFrameContentSize(a.data(),a.size())==3);
+    std::array&lt;std::uint8_t,5&gt; decoded{};
+    require(ZSTD_decompress(decoded.data(),decoded.size(),a.data(),a.size())==5);
+    require((decoded==std::array&lt;std::uint8_t,5&gt;{1,2,3,4,5})); reject(a);
+    std::cout &lt;&lt; "zstd " &lt;&lt; ZSTD_versionString() &lt;&lt; ": " &lt;&lt; accepted &lt;&lt; " accepted, "
+              &lt;&lt; rejected &lt;&lt; " rejected (" &lt;&lt; cuts &lt;&lt; " proper prefixes); concatenation reproduced\n";
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(zstd_lab LANGUAGES CXX)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ZSTD REQUIRED IMPORTED_TARGET libzstd)
+add_executable(lab lab.cpp)
+target_compile_features(lab PRIVATE cxx_std_20)
+target_link_libraries(lab PRIVATE PkgConfig::ZSTD)
+target_compile_options(lab PRIVATE -Wall -Wextra -Werror)
+option(SANITIZE "Enable UBSan" OFF)
+if(SANITIZE)
+  target_compile_options(lab PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+  target_link_options(lab PRIVATE -fsanitize=undefined)
+endif()
+enable_testing()
+add_test(NAME lab COMMAND lab)</code></pre><p>Tested with Debian's installed development library and pkg-config. A typical Debian/Ubuntu setup requires <code>libzstd-dev</code>, <code>pkg-config</code>, a C++20 compiler, CMake and Ninja. For reproducible production builds, pin the library source or package version and its digest. Upstream also includes a CMake project under <code>build/cmake</code> [1]; Windows packaging and other toolchains were not tested here.</p><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON
+cmake --build debug
+ctest --test-dir debug -V</code></pre></section>
+<section id="results"><h2>5. Results and review</h2><p>Executed on Linux with GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1 and the installed libzstd 1.5.7 (also the latest release displayed on upstream's release listing during research [2]). Both final builds compiled with warnings as errors and passed CTest 1/1.</p><div class="scroll"><table><thead><tr><th scope="col">Test domain</th><th scope="col">Per build</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Lengths 0–256 × 3 patterns</td><td>771</td><td>Exact content, length and canonical tail passed</td></tr><tr><td>Every proper prefix of each generated frame</td><td>48,508</td><td>Rejected, output preserved</td></tr><tr><td>Final checksum bit flipped</td><td>771</td><td>Rejected, output preserved</td></tr><tr><td>Trailing byte</td><td>771</td><td>Rejected, output preserved</td></tr><tr><td>Doubled frame</td><td>771</td><td>Rejected, output preserved</td></tr><tr><td>Oversize, unknown length, empty skippable, distinct concatenation</td><td>4</td><td>Rejected, output preserved</td></tr><tr><td>One-shot concatenation of two different frames</td><td>1 demonstration</td><td>First length 3, decoded length 5</td></tr></tbody></table></div><pre><code>zstd 1.5.7: 771 accepted, 50825 rejected (48508 proper prefixes); concatenation reproduced
+100% tests passed, 0 tests failed out of 1</code></pre><p>Across the two final builds there were 103,192 acceptance/rejection checks, with 101,650 rejection checks. This counts test invocations, not distinct byte strings. Some patterns and mutations coincide. The precompiled dependency was not rebuilt with UBSan; the instrumented code was the C++ harness. No human peer review or independent implementation was available. The initial failed tail test is disclosed above and was corrected by enforcing the intended canonicalization, not weakening the test.</p></section>
+<section id="dotnet"><h2>6. Should this be ported to .NET 11?</h2><p class="lede"><strong>Recommendation: use an existing solution. Do not port the compressor.</strong></p><p>Microsoft's .NET 11 GA library notes document Zstandard APIs in <code>System.IO.Compression</code>, including ZstandardStream, ZstandardEncoder and dictionary training/construction [6]. This makes a new general-purpose wrapper much less attractive. Older GZip, Deflate and Brotli APIs are alternatives for compression generally, but do not produce zstd wire format.</p><div class="scroll"><table><thead><tr><th scope="col">Option</th><th scope="col">Capabilities and maturity</th><th scope="col">License / Native AOT considerations</th></tr></thead><tbody><tr><td>.NET 11 System.IO.Compression</td><td>Framework stream and buffer-oriented zstd API, dictionaries; preferred baseline. New to this namespace, validate deployed runtime behavior.</td><td>Runtime project MIT, bundled third-party notices apply. Framework API is promising for AOT but exact target and frame behavior not tested.</td></tr><tr><td>ZstdSharp.Port 0.9.1</td><td>Existing C# port, release listed November 24, 2026; useful where a managed implementation is needed. No need to start from scratch.</td><td>MIT project; retain upstream notices where required. Managed code alone does not prove trimming, AOT or performance.</td></tr><tr><td>ZstdNet 1.5.7</td><td>Established wrapper with spans, streams, dictionary generation and advanced parameters; ships native assets for multiple RIDs.</td><td>BSD-3-Clause wrapper plus upstream native license. AOT interop possible, validate packaging and symbol resolution.</td></tr><tr><td>Minimal C ABI binding</td><td>Direct access to stable frame-size and extent functions when exact protocol policy cannot be expressed by a higher-level API.</td><td>Use source-generated LibraryImport and explicit native ownership; AOT supports P/Invoke [11]. Maintain RID assets and native updates.</td></tr></tbody></table></div>
+<h3>Illustrative typed protocol surface (not compiled)</h3><pre><code>public readonly record struct TraceSchemaId(uint Value);
+public readonly record struct DictionaryId(uint Value);
+public enum DecodeStatus { Accepted, InvalidFrame, TooLarge, PolicyRejected }
+
+public interface ITraceFrameDecoder
+{
+    DecodeStatus TryDecode(
+        ReadOnlySpan&lt;byte&gt; compressed,
+        Span&lt;byte&gt; destination,
+        out int written);
+}</code></pre><p>The implementation contract should specify that written is zero and destination unchanged on failure; stage into bounded scratch, require exactly one normal frame, compare decoded count against an independently known envelope length, and copy only after full success. If the framework decoder exposes consumed bytes and completion status, verify empirically whether completion is per frame or per concatenated input; a status of Done alone is not a proof of frame cardinality. If exact extent cannot be obtained from the public API, use a small vetted frame inspector or bind libzstd. Avoid writing a complete decoder just to implement this policy.</p><h3>Qualification plan</h3><ol><li>Publish a net11.0 test executable for linux-x64 and win-x64 with <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code> (substitute RID for Windows). Require no unresolved AOT warnings.</li><li>Exchange native and managed fixtures, including empty, unknown-size, concatenated, checksum-invalid and dictionary-dependent frames. Validate decoded bytes and acceptance, not identical compressed output.</li><li>Test truncation at every offset, very large declared length without allocation from that length, invalid windows, resource failures, and exact output preservation.</li><li>Measure managed allocations and native heap, CPU and tail latency separately. Confirm native asset deployment on clean hosts.</li></ol><p>Estimated effort (engineering judgment, not measured): framework probe 1–3 days; small typed envelope plus cross-language regression corpus 1–2 weeks; multiplatform native fallback and qualification 2–4 additional weeks. A complete compressor port would take months or longer, with little incremental value given the existing port. No .NET SDK was installed, so no C# execution, NuGet restore, framework capability probe, cross-language interoperability or Native AOT build was performed. The exact managed implementation backing the framework API was not inspected; do not infer it is pure managed or that its resource contracts match libzstd.</p></section>
+<section id="applications"><h2>7. Practical applications</h2><p>These are proposed applications, not claims of existing adoption in your projects.</p><div class="scroll"><table><thead><tr><th scope="col">Domain</th><th scope="col">Application and constraint</th></tr></thead><tbody><tr><td>VeloSim</td><td>Chunked trace archives with an external tick-to-frame index; hash canonical decoded event records rather than compressed bytes.</td></tr><tr><td>RISCue RTOS</td><td>Host-side trace compression or build-time asset packaging; avoid introducing an unqualified dynamic codec into hard-real-time paths.</td></tr><tr><td>State machines</td><td>Checkpoint decoding must finish and validate version/state invariants before a restore transition.</td></tr><tr><td>Terrain and scientific data</td><td>Compress independently indexed tiles, with explicit coordinate metadata and checksums at container level.</td></tr><tr><td>Strongly typed .NET</td><td>Use schema, dictionary and sequence identifiers as distinct types; reject version or identity mismatch before publishing results.</td></tr></tbody></table></div><p>For reproducible simulation, identical uncompressed records need not have identical compressed bytes across library versions or settings. Specify canonical decoded serialization, pin the encoder only if bit-for-bit compressed reproducibility is a separate requirement, and make ordering independent of compression task completion.</p></section>
+<section id="limits"><h2>8. Tradeoffs and remaining qualification</h2><p>zstd is attractive for host throughput/storage tradeoffs; LZ4 may be preferable where very low compression latency matters, subject to actual workload benchmarks. Dictionary training brings versioning and distribution overhead. Small frames cost headers and checksums; large frames reduce overhead but can increase latency and memory. Upstream offers BSD or GPLv2 licensing [1]; inspect the selected release's notices and all bundled components before distribution. The existing managed port and wrapper licenses do not replace upstream obligations.</p><p><strong>Not established:</strong> allocation-free execution, stack and window bounds, WCET, arbitrary input safety, full RFC conformance, independent decoder equivalence, dictionary handling, checksum-free or forged-header testing, allocation failure behavior, concurrency, benchmarking, non-Linux builds, exact resource utilization or .NET AOT. The wrapper checks only its stated policy. It is not certified flight code. A production codec should be fuzzed, exercised under ASan and UBSan with a source-built dependency, and kept up to date. Browser accessibility was addressed by semantic structure, responsive CSS and keyboard-accessible scrolling, but not independently audited.</p><p><strong>Bottom line:</strong> valid compression, valid record framing, canonical output representation and bounded execution are four separate contracts.</p></section>
+<section id="references"><h2>9. Primary references</h2><p>Consulted December 17, 2026. The versioned code is the authority for a pinned deployment; upstream development documentation can change.</p><ol><li><a href="https://github.com/meta/zstd">Upstream repository and licensing</a></li><li><a href="https://github.com/meta/zstd/releases/tag/v1.5.7">Release 1.5.7</a></li><li><a href="https://github.com/meta/zstd/blob/v1.5.7/lib/zstd.h">Versioned public API header</a></li><li><a href="https://www.rfc-editor.org/rfc/rfc8878.html">Frame format specification</a></li><li><a href="https://github.com/facebook/rocksdb/wiki/Compression">RocksDB compression documentation</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries#zstandard-compression">.NET 11 compression changes</a></li><li><a href="https://github.com/oleg-st/ZstdSharp">ZstdSharp repository</a></li><li><a href="https://packages.nuget.org/packages/ZstdSharp.Port/0.9.1">ZstdSharp.Port 0.9.1</a></li><li><a href="https://github.com/skbkontur/ZstdNet">ZstdNet repository</a></li><li><a href="https://www.nuget.org/packages/ZstdNet/1.5.7">ZstdNet 1.5.7</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop">Native AOT interoperability</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT deployment</a></li></ol></section>
+<footer><p><small>Daily Library Deep Dive · December 17, 2026 · Original laboratory and analysis. Delivery status is reported separately, not asserted inside this article.</small></p></footer></main></body></html>
