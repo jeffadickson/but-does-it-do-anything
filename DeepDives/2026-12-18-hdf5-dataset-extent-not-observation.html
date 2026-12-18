@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>HDF5: Dataset Extent Is Not an Observation | December 18, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--paper:#fff;--ink:#182433;--muted:#495969;--line:#cbd5e1;--accent:#075e70;--soft:#e6f4f5;--code:#edf1f5}
+@media(prefers-color-scheme:dark){:root{--bg:#101820;--paper:#18232e;--ink:#eaf0f6;--muted:#bbc8d5;--line:#435365;--accent:#81e2e5;--soft:#193b43;--code:#101b25}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif}main{max-width:980px;margin:auto;background:var(--paper);padding:clamp(1rem,4vw,3.5rem)}header{border-top:5px solid var(--accent);padding-top:1.2rem}h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.1;margin:.5rem 0 1rem;letter-spacing:-.035em}h2{font-size:1.65rem;margin:2.5rem 0 .7rem;line-height:1.25;border-bottom:1px solid var(--line);padding-bottom:.4rem}h3{line-height:1.3}a{color:var(--accent);text-underline-offset:.2em;overflow-wrap:anywhere}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.meta,small,figcaption{color:var(--muted)}nav,.callout{background:var(--soft);padding:1rem 1.4rem;border-radius:.6rem}nav ol{columns:2;padding-left:1.4rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.8rem;margin:1.5rem 0}.metric{border:1px solid var(--line);padding:1rem;border-radius:.5rem}.metric strong{font-size:1.9rem;display:block;line-height:1.2;color:var(--accent)}pre{background:var(--code);padding:1rem;overflow:auto;line-height:1.45;border:1px solid var(--line);border-radius:.4rem;font-size:.87rem}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse;width:100%;font-size:.95rem}td,th{padding:.65rem;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}thead{background:var(--soft)}.scroll{overflow-x:auto}figure{margin:1.5rem 0}.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.25rem}.cell{border:1px solid var(--line);padding:.4rem .1rem;text-align:center;border-radius:.25rem}.yes{background:var(--soft);font-weight:700}.skip{position:absolute;left:-9999px}.skip:focus{left:1rem;top:1rem;background:var(--paper);padding:1rem;z-index:10}footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem}@media(max-width:560px){nav ol{columns:1}td,th{padding:.4rem}.grid{font-size:.8rem}}@media print{body,main{background:white;color:black}main{padding:0}a{color:black}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:8pt}.metric,figure{break-inside:avoid}nav{display:none}}
+</style></head><body><a class="skip" href="#overview">Skip to article</a><main><header>
+<div class="meta">DAILY LIBRARY DEEP DIVE / <time datetime="2026-12-18">18 December 2026</time></div>
+<h1>HDF5: Dataset extent is not an observation</h1><p>Scientific data engineering · C++20 · Storage semantics · .NET 11</p>
+<p>HDF5 lets an application store enormous typed arrays, slice them without loading the whole file and attach metadata to the result. But a successful read of a valid array element is not evidence that a measurement was ever recorded there.</p>
+<div class="metrics"><div class="metric"><strong>512</strong>dataset pairs tested</div><div class="metric"><strong>4,096</strong>sample/validity pairs checked</div><div class="metric"><strong>2,048</strong>chunk allocation checks</div><div class="metric"><strong>1,792</strong>unwritten sample positions in allocated chunks</div></div>
+</header><nav aria-label="Table of contents"><strong>Contents</strong><ol><li><a href="#overview">The library and data model</a></li><li><a href="#ambiguity">A zero is not an observation</a></li><li><a href="#experiment">Exhaustive bounded experiment</a></li><li><a href="#design">Engineering a validity contract</a></li><li><a href="#build">Reproduce with CMake and Ninja</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#uses">Verified adoption and proposed uses</a></li><li><a href="#tradeoffs">Tradeoffs and licensing</a></li><li><a href="#limits">Verification limitations</a></li><li><a href="#refs">Primary references</a></li></ol></nav>
+<h2 id="overview">The library and data model</h2>
+<p>The Hierarchical Data Format 5 library has a C core and an official object-oriented C++ API. Its abstractions include files, groups, typed multidimensional datasets, attributes, dataspaces and property lists. C++ wrappers manage handles and report errors with exceptions. <a href="#r1">[1]</a> <a href="#r2">[2]</a></p>
+<div class="scroll"><table><thead><tr><th>Concept</th><th>Engineering interpretation</th></tr></thead><tbody><tr><td>Group</td><td>Namespace of related datasets and links.</td></tr><tr><td>Dataset</td><td>Array with a declared type, shape and layout.</td></tr><tr><td>Dataspace / hyperslab</td><td>Define extent and select a subset for transfer; memory and file selections are distinct.</td></tr><tr><td>Chunk</td><td>Storage and filtering unit, not a logical record or transaction.</td></tr><tr><td>Attribute</td><td>Metadata such as schema revision, instrument units or coordinate convention.</td></tr></tbody></table></div>
+<p>A chunked dataset with an unlimited dimension can grow without copying every previous sample. Chunking allows localized I/O and optional compression, but adds indexing and cache costs. The official 2.3.0 announcement on November 25, 2026 reports concurrent filtering for chunked reads and security fixes. This lab uses installed 1.14.5, not 2.3.0. <a href="#r5">[5]</a></p>
+<h2 id="ambiguity">A zero is not an observation</h2>
+<p>Imagine an eight-slot instrument data vector, extended from zero slots. The user-defined fill value is zero; incremental allocation occurs when a chunk is written. With the chosen fill policy, reading an unwritten position produces zero. Explicitly writing the number zero also produces zero. A reader cannot infer provenance from the number.</p>
+<figure><figcaption>Example: only sample 1 was written, and its observed value was zero. Each chunk contains four slots.</figcaption>
+<p><strong>Sample values</strong></p><div class="grid" aria-label="Eight zero values"><div class="cell ">0</div><div class="cell yes">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div></div>
+<p><strong>Validity flags (1 = written in the laboratory)</strong></p><div class="grid" aria-label="Only index 1 has validity 1"><div class="cell ">0</div><div class="cell yes">1</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div><div class="cell ">0</div></div>
+<p><strong>Chunk allocation:</strong> indices 0–3 allocated; indices 4–7 absent. Slots 0, 2 and 3 still have no recorded observation.</p></figure>
+<p>HDF5 exposes chunk addresses and sizes using <code>H5Dget_chunk_info_by_coord</code>. That can distinguish an absent chunk from a stored chunk, but cannot resolve which cells in the stored chunk were actually observed. Allocation policy and fill policy are independent creation properties. <a href="#r3">[3]</a> <a href="#r4">[4]</a></p>
+<p class="callout"><strong>Information loss:</strong> for a vector of eight zeros and arbitrary explicit zero writes, all 256 possible observation masks produce identical sample arrays. The ambiguity is an application-schema problem, not a defect in HDF5. A sentinel is only safe if its reserved meaning is enforced across producers and consumers.</p>
+<h2 id="experiment">Exhaustive bounded experiment</h2>
+<p>The laboratory enumerates all 256 eight-bit masks in two modes. Mode 0 writes zeros at the selected positions. Mode 1 writes the index plus one. For each mask it creates two extendible datasets, samples and valid, with two four-element chunks each. Unselected cells are untouched. The second pass opens the file read-only after all writer handles have been destroyed, compares values and flags against the original mask and checks storage allocation against the OR of the four relevant mask bits.</p>
+<div class="scroll"><table><thead><tr><th>Requirement</th><th>Observed per build</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>Extent and rank preserved</td><td>512 pairs</td><td>Both datasets are one-dimensional and have extent eight.</td></tr>
+<tr><td>Exact sample and flag oracle</td><td>4,096 pairs passed</td><td>8 positions × 256 masks × 2 modes.</td></tr>
+<tr><td>Chunk allocation oracle</td><td>2,048 checks passed</td><td>Both datasets, 2 chunks, 512 configurations.</td></tr>
+<tr><td>All-zero output collision</td><td>257 arrays</td><td>Every mode-0 mask plus the empty mode-1 mask.</td></tr>
+<tr><td>Unwritten positions in allocated sample chunks</td><td>1,792</td><td>Per four-bit chunk, sum of unset bits over nonzero masks is 28; 16 settings of the other chunk × 2 chunks × 2 modes = 1,792.</td></tr>
+</tbody></table></div>
+<p>Of the 2,048 unwritten sample positions across both modes, 1,792 (87.5%) are inside an allocated chunk. The remaining 256 lie in absent chunks. The proportion is a property of the enumerated domain, not a field failure rate. Even full chunk allocation does not imply full sample coverage.</p>
+<h2 id="design">Engineering a validity contract</h2>
+<p>For an instrument or simulator, distinguish at least three independent contracts: declared extent (addressable slots), validity (an accepted observation exists), and commit state (an accepted version is published). The test uses a separate validity dataset for clarity; a production format could use a compound record with a validity/quality field, a packed mask, or an append-only observation index. A single compound dataset simplifies pairing but still does not establish crash atomicity.</p>
+<h3>Proposed schema</h3><div class="scroll"><table><thead><tr><th>Object</th><th>Meaning</th></tr></thead><tbody><tr><td>/samples/value</td><td>Typed samples, explicit endian representation, units and schema attributes.</td></tr><tr><td>/samples/quality</td><td>Missing, accepted, rejected or suspect; codes versioned and validated.</td></tr><tr><td>/samples/tick</td><td>Original logical tick or acquisition timestamp, separate from row index.</td></tr><tr><td>/manifest</td><td>Run identity, expected dimensions, schema fingerprint and completed epoch.</td></tr></tbody></table></div>
+<p>Validate rank, extent, stored datatype, quality codes, metadata, checked byte-count arithmetic and resource budgets before reading into caller buffers. HDF5 converts between disk and memory datatypes, so reading successfully as an integer is not evidence that the stored type was the expected integer type. Avoid publishing incomplete samples. For an archival snapshot, construct a separate file, close it, validate its contents and publish it with an operating-system-specific durable replacement protocol if required. For concurrent or append-only applications define a committed high-water mark or versioned manifest and recovery checks; SWMR or a flush alone is not a database transaction. Design and fault-test the publication protocol independently.</p>
+<p>Chunk sizing should reflect access patterns. A time-series read of contiguous samples benefits from time-local chunks; a large two-dimensional image may favor tile chunks. A four-byte logical sample can trigger decompression of an entire chunk. Bound filter availability, chunk sizes, decompressed lengths and cache memory; do not derive deterministic execution time from the number of requested cells.</p>
+<h2 id="build">Reproduce with CMake and Ninja</h2>
+<p>The complete program below was compiled and run unchanged with GCC 14.2, HDF5 1.14.5 (serial, dynamically linked), CMake 3.31.6 and Ninja 1.12.1 on Linux x86-64. It truncates <code>lab.h5</code> in the working directory: run in a disposable build directory. It uses the C++ API plus one C API query for chunk allocation. Error checks remain active in Release.</p>
+<h3>lab.cpp</h3><pre tabindex="0"><code>#include &lt;H5Cpp.h&gt;
+#include &lt;array&gt;
+#include &lt;cstdint&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+using Word = std::int32_t;
+void require(bool ok) {
+    if (!ok) throw std::runtime_error("invariant failed");
+}
+H5::DataSet create(H5::Group&amp; g, const char* name) {
+    const hsize_t initial=0, maximum=H5S_UNLIMITED, chunk=4;
+    H5::DataSpace space(1,&amp;initial,&amp;maximum);
+    H5::DSetCreatPropList dcpl;
+    const Word zero=0;
+    dcpl.setChunk(1,&amp;chunk);
+    dcpl.setAllocTime(H5D_ALLOC_TIME_INCR);
+    dcpl.setFillTime(H5D_FILL_TIME_IFSET);
+    dcpl.setFillValue(H5::PredType::NATIVE_INT32,&amp;zero);
+    auto d=g.createDataSet(name,H5::PredType::STD_I32LE,space,dcpl);
+    const hsize_t extent=8;
+    d.extend(&amp;extent);
+    return d;
+}
+void write(H5::DataSet&amp; d,hsize_t i,Word value) {
+    const hsize_t one=1;
+    auto fs=d.getSpace();
+    fs.selectHyperslab(H5S_SELECT_SET,&amp;one,&amp;i);
+    H5::DataSpace ms(1,&amp;one);
+    d.write(&amp;value,H5::PredType::NATIVE_INT32,ms,fs);
+}
+bool allocated(H5::DataSet&amp; d,hsize_t start) {
+    unsigned filter=0;
+    haddr_t address=HADDR_UNDEF;
+    hsize_t size=0;
+    require(H5Dget_chunk_info_by_coord(d.getId(),&amp;start,&amp;filter,&amp;address,&amp;size)&gt;=0);
+    require((size==0)==(address==HADDR_UNDEF));
+    return size!=0;
+}
+int main() {
+    H5::Exception::dontPrint();
+    try {
+        const char* path="lab.h5";
+        {
+            H5::H5File f(path,H5F_ACC_TRUNC);
+            for(unsigned mode=0;mode&lt;2;++mode) {
+                for(unsigned mask=0;mask&lt;256;++mask) {
+                    auto g=f.createGroup("/m"+std::to_string(mode)+"_"+std::to_string(mask));
+                    auto d=create(g,"samples");
+                    auto v=create(g,"valid");
+                    for(unsigned i=0;i&lt;8;++i) {
+                        if ((mask&gt;&gt;i)&amp;1U) {
+                            write(d,i,mode?static_cast&lt;Word&gt;(i+1):0);
+                            write(v,i,1);
+                        }
+                    }
+                }
+            }
+        }
+        unsigned cells=0,chunks=0,unwritten_in_allocated=0,zero_vectors=0;
+        {
+            H5::H5File f(path,H5F_ACC_RDONLY);
+            for(unsigned mode=0;mode&lt;2;++mode) {
+                for(unsigned mask=0;mask&lt;256;++mask) {
+                    auto g=f.openGroup("/m"+std::to_string(mode)+"_"+std::to_string(mask));
+                    auto d=g.openDataSet("samples"),v=g.openDataSet("valid");
+                    hsize_t extent=0, valid_extent=0;
+                    require(d.getSpace().getSimpleExtentNdims()==1);
+                    require(v.getSpace().getSimpleExtentNdims()==1);
+                    d.getSpace().getSimpleExtentDims(&amp;extent);
+                    v.getSpace().getSimpleExtentDims(&amp;valid_extent);
+                    require(extent==8 &amp;&amp; valid_extent==8);
+                    std::array&lt;Word,8&gt; values{},valid{};
+                    d.read(values.data(),H5::PredType::NATIVE_INT32);
+                    v.read(valid.data(),H5::PredType::NATIVE_INT32);
+                    if(values==std::array&lt;Word,8&gt;{}) ++zero_vectors;
+                    for(unsigned i=0;i&lt;8;++i) {
+                        const bool written=((mask&gt;&gt;i)&amp;1U)!=0;
+                        require(valid[i]==static_cast&lt;Word&gt;(written));
+                        require(values[i]==(mode&amp;&amp;written?static_cast&lt;Word&gt;(i+1):0));
+                        ++cells;
+                    }
+                    for(unsigned start=0;start&lt;8;start+=4) {
+                        const bool any=((mask&gt;&gt;start)&amp;15U)!=0;
+                        require(allocated(d,start)==any);
+                        require(allocated(v,start)==any);
+                        chunks+=2;
+                        if(any) for(unsigned i=start;i&lt;start+4;++i)
+                            if(!((mask&gt;&gt;i)&amp;1U)) ++unwritten_in_allocated;
+                    }
+                }
+            }
+        }
+        require(cells==4096 &amp;&amp; chunks==2048 &amp;&amp; zero_vectors==257 &amp;&amp; unwritten_in_allocated==1792);
+        std::cout &lt;&lt; "cells="&lt;&lt;cells&lt;&lt;" chunks="&lt;&lt;chunks&lt;&lt;" zero_vectors="&lt;&lt;zero_vectors
+                  &lt;&lt;" unwritten_in_allocated="&lt;&lt;unwritten_in_allocated&lt;&lt;'\n';
+    } catch(const H5::Exception&amp; e) {
+        std::cerr&lt;&lt;e.getDetailMsg()&lt;&lt;'\n'; return 1;
+    } catch(const std::exception&amp; e) {
+        std::cerr&lt;&lt;e.what()&lt;&lt;'\n'; return 1;
+    }
+}</code></pre>
+<h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(hdf5_lab LANGUAGES C CXX)
+find_package(HDF5 1.10.5 REQUIRED COMPONENTS C CXX)
+add_executable(lab lab.cpp)
+target_compile_features(lab PRIVATE cxx_std_20)
+target_link_libraries(lab PRIVATE HDF5::HDF5)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME lab COMMAND lab)</code></pre>
+<p>Install a development package with C and C++ support (e.g. Debian <code>libhdf5-dev</code>). A different installation may require <code>HDF5_ROOT</code> or its config-specific imported targets. See CMake's module documentation. <a href="#r7">[7]</a></p>
+<pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+
+cmake -S . -B ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all"
+cmake --build ubsan
+ctest --test-dir ubsan -V</code></pre>
+<h3>Recorded result, both builds</h3><pre tabindex="0"><code>cells=4096 chunks=2048 zero_vectors=257 unwritten_in_allocated=1792
+1/1 CTest passed</code></pre>
+<p>Each build checks the complete small mask space, but not arbitrary shapes, files, storage layouts, value distributions or failure modes. UBSan instruments the client code, not the precompiled HDF5 dependency.</p>
+<h2 id="dotnet">Should this be ported to .NET 11?</h2>
+<p><strong>Recommendation: use an existing solution; adapt the observation and commit contracts, not the entire HDF5 engine.</strong> A managed file-format implementation already exists, and native bindings provide access to the mature C implementation. No equivalent general HDF5 engine was identified in the .NET 11 framework itself. <code>System.IO.RandomAccess</code> and <code>Span&lt;T&gt;</code> provide useful storage primitives but not the HDF5 data model, filters, datatypes or chunk index. <a href="#r17">[17]</a> <a href="#r18">[18]</a></p>
+<div class="scroll"><table><thead><tr><th>Option</th><th>Capabilities and maturity</th><th>Limitations and license</th></tr></thead><tbody>
+<tr><td>PureHDF 2.2.0 (observed package); v3 documented</td><td>Managed HDF5 1.10 format implementation with typed reads/writes, slicing and filters; v3 docs target .NET 8 and 10.</td><td>MIT; package and docs differ in version. Editing existing files is outside documented scope; write cache can be unbounded. .NET 11 runtime and AOT not tested. <a href="#r10">[10]</a> <a href="#r11">[11]</a> <a href="#r12">[12]</a> <a href="#r13">[13]</a></td></tr>
+<tr><td>HDF.PInvoke 1.10.11 / HDF.PInvoke.1.10</td><td>Official HDF Group C bindings; cross-platform variant available. Mature native core, low-level managed surface.</td><td>HDF5 license terms; native ABI, packaging and older library versions need qualification. No verified 2.3 binding parity. <a href="#r14">[14]</a> <a href="#r15">[15]</a></td></tr>
+<tr><td>HDF5-CSharp 1.19.1</td><td>Higher-level .NET wrapper using HDF.PInvoke.1.10 and PureHDF.</td><td>MIT wrapper; dependent native and managed licenses apply. AOT and trimming not established. <a href="#r16">[16]</a></td></tr>
+<tr><td>System.IO.RandomAccess</td><td>Built-in offset-based storage; mature framework API.</td><td>MIT runtime source; does not parse HDF5 or implement its file model.</td></tr></tbody></table></div>
+<p>For reading scientific archives and generating new complete files, evaluate PureHDF first. For incremental extension and in-place updates, use native HDF5 through an appropriate maintained binding or a small C ABI shim. The documented inability to edit existing files is a meaningful difference, not evidence that a new managed port is needed.</p>
+<h3>Strongly typed application API (illustrative, not compiled)</h3><pre tabindex="0"><code>public readonly record struct SampleIndex(long Value);
+public readonly record struct LogicalTick(long Value);
+public enum Quality : byte { Missing, Accepted, Rejected, Suspect }
+public readonly record struct Observation&lt;T&gt;(
+    SampleIndex Index, LogicalTick Tick, T Value, Quality Status)
+    where T : unmanaged;</code></pre>
+<p>Use strongly typed observations at the domain boundary, validate dimensions and quality codes, and convert to the package's supported array types at the storage boundary. Do not treat the C# struct's raw memory layout as a portable file schema. A minimal managed read probe using PureHDF is:</p>
+<pre tabindex="0"><code>using PureHDF;
+using var file = H5File.OpenRead("lab.h5");
+int[] samples = file.Dataset("/m0_2/samples").Read&lt;int&gt;();
+int[] valid = file.Dataset("/m0_2/valid").Read&lt;int&gt;();
+if (samples.Length != 8 || valid.Length != 8 ||
+    samples.Any(x =&gt; x != 0) ||
+    !valid.SequenceEqual(new[] {0,1,0,0,0,0,0,0}))
+    throw new InvalidDataException("Unexpected observation record");</code></pre>
+<p>Illustrative top-level program assumes implicit SDK usings including LINQ and IO. It has not been compiled. Native AOT feasibility is distinct from managed-only implementation: reflection-based mapping, dynamic code and trimming must be audited. Microsoft documents native P/Invoke and static linking; prefer source-generated <code>LibraryImport</code> for a narrow shim with fixed-width arguments and explicit ownership. Verify actual deployed binaries, native dependencies and filter behavior. <a href="#r19">[19]</a></p>
+<pre tabindex="0"><code>dotnet new console -f net11.0
+dotnet add package PureHDF --version 2.2.0
+# Place the read probe in Program.cs and supply lab.h5.
+dotnet publish -c Release -r linux-x64 -p:PublishAot=true
+# Repeat for win-x64; run the published executable against the corpus.</code></pre>
+<p>No .NET SDK was installed; the commands, API example, AOT warnings and cross-language equivalence remain untested.</p>
+<div class="scroll"><table><thead><tr><th>Scope</th><th>Engineering estimate</th></tr></thead><tbody><tr><td>Evaluate package against corpus and production sample files</td><td>2–5 days</td></tr><tr><td>Typed observation schema, readers and cross-language tests</td><td>2–4 weeks</td></tr><tr><td>Cross-platform native append adapter, packaging and crash recovery tests</td><td>4–8 weeks</td></tr><tr><td>Full managed HDF5 replacement</td><td>Many months to years; not recommended</td></tr></tbody></table></div>
+<p>These are preliminary estimates for an experienced engineer, not commitments. Preserve upstream license notices; choose the domain library's license separately.</p>
+<h2 id="uses">Verified adoption and proposed uses</h2>
+<p><strong>Verified actual format adoption:</strong> NASA's ICESat-2 ATL03 v7 science product is distributed as HDF5 and records geolocated photon heights and times. This verifies use of the format, not the particular C++ API. <strong>Verified library adoption:</strong> h5py's own installation guide requires HDF5 for source builds and documents wheels built against particular HDF5 versions. <a href="#r8">[8]</a> <a href="#r9">[9]</a></p>
+<div class="scroll"><table><thead><tr><th>Proposed application</th><th>Value</th></tr></thead><tbody><tr><td>VeloSim / SPICE</td><td>Chunked waveform and node-state traces with explicit quality and logical time.</td></tr><tr><td>Remote sensing</td><td>Multidimensional instrument arrays, quality flags, calibration lineage and units.</td></tr><tr><td>RISCue RTOS</td><td>Host-side conversion of bounded flight traces, rather than HDF5 inside scheduler or ISR paths.</td></tr><tr><td>State machines</td><td>Versioned trace epochs and checkpoint manifests; distinguish state coverage from allocated slots.</td></tr><tr><td>C++20 / strongly typed .NET</td><td>Shared sample identity, fixed-width types and cross-language corpus.</td></tr></tbody></table></div>
+<h2 id="tradeoffs">Tradeoffs and licensing</h2>
+<p>HDF5 is excellent for multidimensional scientific data and partial reads. It is not a general relational database, a bounded-memory container, or an atomic transactional journal. Chunk index metadata, caches, compression, type conversion, filesystem latency and error paths can be substantial. For small append-only telemetry streams a fixed record format may be simpler; for a relational workload choose a database. For scientific interoperability HDF5 is often valuable.</p>
+<p>The upstream HDF5 license is BSD-3-Clause-style with additional enhancement terms; inspect the exact release's license and all optional filter/runtime dependencies before redistribution. <a href="#r6">[6]</a> Do not equate permissive licensing with safety certification or stable ABI across major releases.</p>
+<h2 id="limits">Verification limitations</h2>
+<p>Completed: primary-source review; repository filename audit (60 pre-existing entries, including October 24 ETL); actual C++ compilation with warnings treated as errors; exhaustive 8-bit-mask tests in Release and UBSan Debug; read-only reopen and independent mask-derived oracles. The HTML includes the exact test source and CMake configuration. The selection of HDF5 and example schema was made for this investigation.</p>
+<p>Not completed: independent human review; testing the newest 2.x release; big-endian, Windows, MPI, compression, SWMR, corrupted-file and crash-injection tests; untrusted metadata parsing; allocation and timing measurements; actual scientific product import; formal proofs; C# compilation, Native AOT or browser accessibility audit. The lab runs only on trusted self-generated files; never copy its fixed-size read buffers into a general untrusted-file reader without datatype, rank and extent validation. No local Windows synchronization was performed.</p>
+<h2 id="refs">Primary references</h2><ol><li id="r1"><a href="https://portal.hdfgroup.org/documentation/hdf5/latest/h5_cpp_intro.html">HDF Group · C++ API introduction</a></li><li id="r2"><a href="https://portal.hdfgroup.org/documentation/hdf5/latest/class_h5_1_1_data_set.html">HDF Group · Dataset C++ class</a></li><li id="r3"><a href="https://portal.hdfgroup.org/documentation/hdf5/latest/group___h5_d.html">HDF Group · dataset operations and chunk information</a></li><li id="r4"><a href="https://portal.hdfgroup.org/documentation/hdf5/latest/group___d_c_p_l.html">HDF Group · dataset creation properties</a></li><li id="r5"><a href="https://forum.hdfgroup.org/t/release-of-hdf5-2-3-0-newsletter-211/13938">HDF Group · 2.3.0 announcement, 25 Nov 2026</a></li><li id="r6"><a href="https://github.com/HDFGroup/hdf5/blob/develop/LICENSE">HDF5 license</a></li><li id="r7"><a href="https://cmake.org/cmake/help/latest/module/FindHDF5.html">CMake · FindHDF5</a></li><li id="r8"><a href="https://nsidc.org/data/atl03/versions/7">NSIDC · ICESat-2 ATL03 v7 product</a></li><li id="r9"><a href="https://docs.h5py.org/en/stable/build.html">h5py · installation and HDF5 dependency</a></li><li id="r10"><a href="https://apollo3zehn.github.io/PureHDF/">PureHDF · project documentation</a></li><li id="r11"><a href="https://www.nuget.org/packages/PureHDF/2.2.0">PureHDF · NuGet 2.2.0</a></li><li id="r12"><a href="https://apollo3zehn.github.io/PureHDF/writing/index.html">PureHDF · writing limitations</a></li><li id="r13"><a href="https://apollo3zehn.github.io/PureHDF/performance.html">PureHDF · chunk cache and performance</a></li><li id="r14"><a href="https://github.com/HDFGroup/HDF.PInvoke">HDF Group · HDF.PInvoke</a></li><li id="r15"><a href="https://github.com/HDFGroup/HDF.PInvoke.1.10">HDF Group · cross-platform HDF.PInvoke.1.10</a></li><li id="r16"><a href="https://www.nuget.org/packages/HDF5-CSharp/1.19.1">HDF5-CSharp · NuGet</a></li><li id="r17"><a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries">Microsoft · .NET 11 library changes</a></li><li id="r18"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.io.randomaccess">Microsoft · RandomAccess</a></li><li id="r19"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop">Microsoft · Native AOT interoperability</a></li></ol><footer><strong>Engineering conclusion:</strong> Dataset extent, storage allocation, observation validity and durable publication are different contracts. Make each explicit rather than inferring one from another.</footer></main></body></html>
