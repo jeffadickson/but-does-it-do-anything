@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Boost.Interval: numerical inclusion, dependency, exact rational verification and a .NET 11 port assessment."><title>Boost.Interval — An enclosure is not an exact range | December 19, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f7f9;--paper:#fff;--ink:#142b3b;--muted:#4a6171;--line:#c9d7df;--accent:#006d72;--code:#edf2f5}
+@media(prefers-color-scheme:dark){:root{--bg:#101a24;--paper:#172632;--ink:#e3eef4;--muted:#adc1cf;--line:#425767;--accent:#70ded1;--code:#11202c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1.04rem/1.66 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:clamp(16px,4vw,52px)}header,section,nav{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,3.5vw,32px);margin-bottom:18px}h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.12;letter-spacing:-.035em;margin:.4em 0}h2{font-size:1.6rem;line-height:1.25;margin-top:0}h3{font-size:1.18rem}a{color:var(--accent);text-decoration-thickness:.09em;text-underline-offset:.16em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.eyebrow{letter-spacing:.1em;text-transform:uppercase;font-size:.8rem;font-weight:700;color:var(--accent)}.lede{font-size:1.18rem}.muted,figcaption{color:var(--muted)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.metric{padding:14px;border:1px solid var(--line);border-radius:10px}.metric strong{display:block;font-size:1.7rem;color:var(--accent)}pre{background:var(--code);padding:16px;overflow-x:auto;border-radius:8px;font: .87rem/1.5 ui-monospace,monospace}code{font-family:ui-monospace,monospace;overflow-wrap:normal}.table{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid var(--line)}th{background:var(--code)}nav ol{columns:2;column-gap:32px}li{margin:.3em 0}figure{margin:1.2em 0}svg{width:100%;height:auto;color:var(--ink)}.note{border-left:4px solid var(--accent);padding-left:16px}.skip{position:absolute;left:-10000px}.skip:focus{left:12px;top:12px;background:var(--paper);padding:10px;z-index:2}footer{font-size:.85rem;color:var(--muted)}@media(max-width:560px){nav ol{columns:1}}@media print{:root{color-scheme:light;--bg:#fff;--paper:#fff;--ink:#000;--muted:#333;--line:#aaa;--accent:#004e52;--code:#eee}main{max-width:none;padding:0}header,section,nav{border:0;padding:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2,h3{break-after:avoid}}
+</style></head><body><a class="skip" href="#content">Skip to article</a><main id="content"><header><div class="eyebrow">Daily library deep dive · <time datetime="2026-12-19">December 19, 2026</time></div><h1>Boost.Interval: An enclosure is not an exact range</h1><p class="lede">A small header-only library turns uncertain values and floating-point rounding into explicit numerical bounds. The price of a mathematically sound bound is often pessimism — and a carefully controlled floating-point environment.</p><p class="muted">C++20 laboratory · Boost Software License 1.0 · Scientific computing / verification · Tested Boost 1.83</p><div class="metrics"><div class="metric"><strong>60,192</strong>exact enclosure checks per build</div><div class="metric"><strong>60,192</strong>endpoint-tight results per build</div><div class="metric"><strong>4</strong>ambient rounding modes</div><div class="metric"><strong>66</strong>distinct input intervals</div></div></header>
+<nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#why">Why interval arithmetic?</a></li><li><a href="#rounding">Outward rounding</a></li><li><a href="#dependency">The dependency problem</a></li><li><a href="#lab">Experimental evidence</a></li><li><a href="#build">Reproduce the C++20 laboratory</a></li><li><a href="#contracts">Integration and tradeoffs</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Engineering applications</a></li><li><a href="#limits">Qualification boundaries</a></li><li><a href="#references">Primary sources</a></li></ol></nav>
+<section id="why"><h2>Why interval arithmetic?</h2><p>Many programs represent a measurement or an intermediate computation by one double. An interval instead represents the entire closed set [a,b]. It can model a tolerance, uncertain input or numerical rounding enclosure. The inclusion contract says that every permitted exact result must lie in the returned interval; it does not assert a probability distribution or that every enclosed value is physically reachable.</p><p>Boost.Interval, introduced in Boost 1.30, is a header-only C++ library with arithmetic, comparisons, set operations, elementary functions and configurable rounding/checking policies. Its design predates C++20 but is usable from it. <a href="#r1">[1]</a> <a href="#r2">[2]</a> <a href="#r5">[5]</a></p>
+<pre tabindex="0"><code>#include &lt;boost/numeric/interval.hpp&gt;
+using I = boost::numeric::interval&lt;double&gt;;
+// A resistor tolerance of 99–101 ohms, current 0.09–0.11 A.
+I volts = I(99.0,101.0) * I(0.09,0.11);
+// Bounds enclose the independent-input voltage range;
+// decimal source literals themselves are binary64 approximations.</code></pre>
+<p>This short example is illustrative; the full laboratory below is the compiled example. For exact decimal input requirements, parse and enclose the decimal endpoints separately rather than assuming that the nearest binary64 literal encloses the intended decimal.</p></section>
+<section id="rounding"><h2>Outward rounding</h2><p>At 2<sup>53</sup>, binary64 spacing becomes two units. The real sum 2<sup>53</sup> + 1 falls between representable neighbors. A nearest-even scalar result is 2<sup>53</sup>. An outward-rounded interval must extend to 2<sup>53</sup> + 2 as its upper bound.</p>
+<figure><svg viewBox="0 0 600 155" role="img" aria-labelledby="roundTitle roundDesc"><title id="roundTitle">Outward rounding at the binary64 precision boundary</title><desc id="roundDesc">The exact midpoint 2 to the power 53 plus 1 is enclosed between the two representable numbers. A singleton at the lower endpoint misses it.</desc><path d="M75 65H525" stroke="currentColor" stroke-width="2"/><path d="M75 55V80 M300 55V80 M525 55V80" stroke="currentColor" stroke-width="2"/><path d="M75 104H525" stroke="#168b83" stroke-width="8"/><circle cx="300" cy="65" r="7" fill="#bd7835"/><g fill="currentColor" font-size="15" text-anchor="middle"><text x="75" y="44">2⁵³</text><text x="300" y="44">2⁵³ + 1</text><text x="525" y="44">2⁵³ + 2</text><text x="75" y="97">lower</text><text x="525" y="97">upper</text><text x="300" y="132">sound enclosure</text></g></svg><figcaption>The exact value is not representable. A correct pair of bounds still represents its location.</figcaption></figure>
+<p>For floating-point bounds Boost uses policy-controlled directed rounding. The deliberately inappropriate rounded_arith_exact policy assumes exact scalar operations; with double this can create an unsound result. The test below verifies that the unrounded singleton misses the exact sum under nearest-even. <a href="#r2">[2]</a></p><p>Do not assume compiler flags or header inclusion alone ensure correct floating-point-environment semantics. The upstream documentation explicitly warns about platform/compiler combinations. The local tests qualify only the tested domain and build. <a href="#r1">[1]</a></p></section>
+<section id="dependency"><h2>The dependency problem</h2><p>Take one unknown x in [−1,2]. If both occurrences in x*x refer to the same x, the true range is [0,4]. But ordinary interval multiplication treats its two operand ranges independently, so the result is [−2,4]. The lower bound is valid as an enclosure, yet physically impossible for a square.</p>
+<figure><svg viewBox="0 0 600 170" role="img" aria-labelledby="depTitle depDesc"><title id="depTitle">Dependency widens the interval</title><desc id="depDesc">Ordinary multiplication extends from minus two to four; square extends from zero to four.</desc><g stroke="currentColor" opacity=".4"><path d="M80 25V145 M226.7 25V145 M373.3 25V145 M520 25V145"/></g><g fill="currentColor" font-size="15"><text x="80" y="19" text-anchor="middle">−2</text><text x="227" y="19" text-anchor="middle">0</text><text x="373" y="19" text-anchor="middle">2</text><text x="520" y="19" text-anchor="middle">4</text><text x="80" y="54">x*x (independent operands)</text><text x="80" y="111">square(x) (same operand)</text></g><path d="M80 72H520" stroke="#bd7835" stroke-width="12" stroke-linecap="round"/><path d="M226.7 129H520" stroke="#168b83" stroke-width="12" stroke-linecap="round"/></svg><figcaption>Both enclose the exact squared values; the dedicated square operation is tighter.</figcaption></figure>
+<pre tabindex="0"><code>I x(-1,2);
+auto loose = x*x;                     // [-2,4]
+auto tight = boost::numeric::square(x); // [0,4]</code></pre>
+<p>Likewise x−x has the true range [0,0] but interval subtraction can return [−3,3]. Rewrite expressions using known dependencies, subdivide intervals, or evaluate with affine arithmetic or symbolic methods when correlation matters. Tightness for a single independent binary operator is not a guarantee for a composite expression.</p></section>
+<section id="lab"><h2>Experimental evidence</h2><p>Independent oracle: GMP rational arithmetic converts each finite binary64 endpoint exactly to a rational. For addition, subtraction, multiplication and division with a denominator that excludes zero, the extrema on the independent rectangular input domain are attained at corners. All four corners are evaluated exactly. A returned lower bound is tight if its next larger representable value exceeds the exact minimum; the analogous condition is checked for the upper bound. Numeric equality is used, not signed-zero bit identity.</p><p>The eleven ordered input endpoints are −2<sup>53</sup>, −3, −1, −0.1, −2<sup>−30</sup>, 0 and their positive counterparts. The domain contains 66 intervals (11 × 12 / 2). There are 4,356 ordered pairs, 1,980 division pairs excluding zero in the denominator, and 15,048 operations for each of four initial rounding modes. The oracle treats the binary64 value of 0.1 as exact input, not mathematical 1/10.</p>
+<div class="table"><table><thead><tr><th scope="col">Check</th><th scope="col">Release</th><th scope="col">UBSan Debug</th></tr></thead><tbody><tr><td>Exact inclusion</td><td>60,192 / 60,192</td><td>60,192 / 60,192</td></tr><tr><td>Both endpoints tight</td><td>60,192 / 60,192</td><td>60,192 / 60,192</td></tr><tr><td>Rounding mode restored after each operation</td><td>60,192 / 60,192</td><td>60,192 / 60,192</td></tr><tr><td>Unrounded counterexample</td><td>Reproduced</td><td>Reproduced</td></tr><tr><td>Dependency / square counterexample</td><td>Reproduced</td><td>Reproduced</td></tr><tr><td>CTest</td><td>1/1 passed</td><td>1/1 passed</td></tr></tbody></table></div>
+<p>Observed environment: x86-64 Linux, GCC 14.2.0, Boost 1.83, GMP 6.3.0, CMake 3.31.6, Ninja 1.12.1. Both final builds treated compiler warnings as errors. The 120,384 enclosure checks across builds are repeated executions of the same finite domain, not independent random samples.</p>
+<h3>Important negative evidence</h3><p>The first build failed because passing a volatile double to Boost's templated constructor discarded qualifiers; loading into an ordinary double fixed this. After that correction, the optimized build failed the deliberately unrounded counterexample while Debug passed the entire corpus. Isolating the unrounded probe with GCC's noipa attribute made both pass. The observed optimized failure is evidence of sensitivity to code layout/optimization; no assembly investigation was done, so cross-operation reuse or rounding reordering is a hypothesis, not a proven root cause. Do not read the final pass as unconditional proof of rounding correctness. CMake's initial FindBoost policy warning was addressed by using CONFIG mode.</p></section>
+<section id="build"><h2>Reproduce the C++20 laboratory</h2><p>Install a GCC toolchain, CMake, Ninja, Boost headers with CMake package configuration, and GMP development headers/libraries. For example on Debian-like systems: g++, cmake, ninja-build, libboost-dev and libgmp-dev. Save the following two files in the same directory. The GCC-specific noipa attribute and flags intentionally match the tested toolchain. The production library itself needs no GMP dependency; GMP is only the oracle here.</p><h3>main.cpp</h3><pre tabindex="0"><code>#include &lt;boost/numeric/interval.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;gmpxx.h&gt;
+#include &lt;algorithm&gt;
+#include &lt;array&gt;
+#include &lt;cfenv&gt;
+#include &lt;cmath&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;source_location&gt;
+#include &lt;vector&gt;
+
+using I = boost::numeric::interval&lt;double&gt;;
+namespace il = boost::numeric::interval_lib;
+using Unrounded = boost::numeric::interval&lt;double,
+    il::policies&lt;il::rounded_arith_exact&lt;double&gt;, il::checking_base&lt;double&gt;&gt;&gt;;
+
+void require(bool yes, std::source_location where = std::source_location::current()) {
+    if (!yes) throw std::runtime_error("invariant failed at line " + std::to_string(where.line()));
+}
+mpq_class exact(double x, double y, char op) {
+    mpq_class a(x), b(y);
+    switch (op) {
+        case '+': return a+b;
+        case '-': return a-b;
+        case '*': return a*b;
+        case '/': return a/b;
+        default: throw std::logic_error("operator");
+    }
+}
+I evaluate(I a, I b, char op) {
+    switch (op) {
+        case '+': return a+b;
+        case '-': return a-b;
+        case '*': return a*b;
+        case '/': return a/b;
+        default: throw std::logic_error("operator");
+    }
+}
+[[gnu::noipa]] Unrounded unrounded_sum(double a, double b) {
+    return Unrounded(a)+Unrounded(b);
+}
+int main() {
+    require(std::fesetround(FE_TONEAREST)==0);
+    volatile double input = 0x1p53;
+    double large = input;
+    I a(large), b(1.0);
+    auto good = a+b;
+    auto bad = unrounded_sum(large,1.0);
+    const mpq_class wanted = exact(large,1.0,'+');
+    require(mpq_class(good.lower()) &lt;= wanted &amp;&amp;
+            wanted &lt;= mpq_class(good.upper()));
+    require(mpq_class(bad.upper()) &lt; wanted);
+    I x(-1,2);
+    auto dependent = x*x;
+    auto squared = boost::numeric::square(x);
+    require(dependent.lower()==-2 &amp;&amp; dependent.upper()==4);
+    require(squared.lower()==0 &amp;&amp; squared.upper()==4);
+
+    const std::array&lt;double,11&gt; v{
+        -0x1p53,-3,-1,-0.1,-0x1p-30,0,
+        0x1p-30,0.1,1,3,0x1p53};
+    std::vector&lt;I&gt; ranges;
+    for (std::size_t i=0;i&lt;v.size();++i)
+        for (std::size_t j=i;j&lt;v.size();++j)
+            ranges.emplace_back(v[i],v[j]);
+    unsigned count=0, tight=0;
+    for (int mode : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
+        require(std::fesetround(mode)==0);
+        for (auto p:ranges) for (auto q:ranges) for (char op:{'+','-','*','/'}) {
+            if (op=='/' &amp;&amp; q.lower()&lt;=0 &amp;&amp; q.upper()&gt;=0) continue;
+            std::array&lt;mpq_class,4&gt; corners{
+                exact(p.lower(),q.lower(),op),exact(p.lower(),q.upper(),op),
+                exact(p.upper(),q.lower(),op),exact(p.upper(),q.upper(),op)};
+            auto [lo,hi]=std::minmax_element(corners.begin(),corners.end());
+            auto r=evaluate(p,q,op);
+            require(std::fegetround()==mode);
+            require(std::isfinite(r.lower()) &amp;&amp; std::isfinite(r.upper()));
+            require(mpq_class(r.lower())&lt;=*lo &amp;&amp; *hi&lt;=mpq_class(r.upper()));
+            ++count;
+            if (mpq_class(std::nextafter(r.lower(),INFINITY))&gt;*lo &amp;&amp;
+                mpq_class(std::nextafter(r.upper(),-INFINITY))&lt;*hi) ++tight;
+        }
+    }
+    require(std::fesetround(FE_TONEAREST)==0);
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; ", GMP " &lt;&lt; gmp_version
+              &lt;&lt; ": " &lt;&lt; count &lt;&lt; " enclosures; " &lt;&lt; tight
+              &lt;&lt; " endpoint-tight; " &lt;&lt; ranges.size() &lt;&lt; " input intervals\n";
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(interval_lab LANGUAGES CXX)
+find_package(Boost CONFIG REQUIRED)
+find_library(GMPXX gmpxx REQUIRED)
+find_library(GMP gmp REQUIRED)
+add_executable(interval_lab main.cpp)
+target_compile_features(interval_lab PRIVATE cxx_std_20)
+target_link_libraries(interval_lab PRIVATE Boost::headers ${GMPXX} ${GMP})
+target_compile_options(interval_lab PRIVATE -Wall -Wextra -Werror -frounding-math -fno-fast-math -ffp-contract=off)
+option(SANITIZE "Enable UBSan" OFF)
+if(SANITIZE)
+  target_compile_options(interval_lab PRIVATE -fsanitize=undefined -fno-sanitize-recover=undefined)
+  target_link_options(interval_lab PRIVATE -fsanitize=undefined)
+endif()
+enable_testing()
+add_test(NAME interval_lab COMMAND interval_lab)</code></pre><h3>Commands</h3><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON
+cmake --build debug
+ctest --test-dir debug -V</code></pre><h3>Observed final output (each configuration)</h3><pre tabindex="0"><code>Boost 1_83, GMP 6.3.0: 60192 enclosures; 60192 endpoint-tight; 66 input intervals</code></pre></section>
+<section id="contracts"><h2>Integration and tradeoffs</h2><p>Boost offers policies controlling directed rounding and exceptional inputs. The ordinary interval type is convenient; explicit policy selection is preferable for a qualification baseline. The library also exposes unprotected rounding variants for batching, but their rounding state must be established and restored correctly. Do not let an unprotected operation escape its guard. <a href="#r2">[2]</a> <a href="#r3">[3]</a></p>
+<div class="table"><table><thead><tr><th scope="col">Benefit</th><th scope="col">Cost or limitation</th></tr></thead><tbody><tr><td>Mathematically meaningful error bounds</td><td>Rounding environment is platform- and compiler-sensitive; prohibit fast-math and validate optimized code.</td></tr><tr><td>Two endpoints instead of sampling</td><td>Dependency and wrapping can make long computations pessimistic.</td></tr><tr><td>Configurable checking and rounding</td><td>NaN, empty intervals, infinities and zero-containing denominators need explicit application policies.</td></tr><tr><td>Header-only arithmetic</td><td>Not a demonstrated allocation, latency or WCET guarantee. Ambient floating state matters for interrupts and task switching.</td></tr><tr><td>Elementary functions</td><td>Do not infer rigorous libm bounds from basic arithmetic tests; validate transcendental implementation and rounding policies separately.</td></tr></tbody></table></div>
+<p>Division by a range that spans zero can yield disconnected exact sets. A single closed interval cannot express that union without overapproximation. An application should explicitly reject, split, or represent the union. A state-machine guard should distinguish definitely true, definitely false and indeterminate; never resolve an uncertain comparison by silently taking a midpoint. The upstream polynomial-sign example demonstrates this filtering pattern. <a href="#r4">[4]</a></p><p>License: Boost Software License 1.0 is permissive; preserve required notices when redistributing covered source. GMP is dual LGPLv3-or-later / GPLv2-or-later; distribution of the oracle has separate obligations. <a href="#r14">[14]</a> This is engineering guidance, not a legal review.</p></section>
+<section id="dotnet"><h2>Should this be ported to .NET 11?</h2><p><strong>Recommendation: adapt concepts, not a wholesale port.</strong> First evaluate existing range and directed-rounding libraries. A narrowly scoped, verified binary64 enclosure kernel could be valuable for scientific simulation, but lack of a verified alternative in this search is not proof of a market gap.</p>
+<div class="table"><table><thead><tr><th scope="col">Candidate</th><th scope="col">Verified documented support / maturity</th><th scope="col">Gap or caveat</th></tr></thead><tbody><tr><td>.NET 11 Math.BitIncrement / BitDecrement, BigInteger</td><td>Longstanding framework primitives; adjacent representable values documented for .NET 11. MIT runtime.</td><td>Not a full validated interval API. Implement and test numerical contracts.</td></tr><tr><td>Intervals.NET 0.0.4</td><td>NuGet documents typed ranges, explicit infinity and range operations over comparable types; targets .NET 8.</td><td>Directed floating-point arithmetic not established. Young version; license and Native AOT claims require package-source verification before adoption.</td></tr><tr><td>ExtendedArithmetic.GenericArithmetic 3000.2.0.73</td><td>Package documentation describes interval arithmetic among related projects and reflection/expression-based generic arithmetic.</td><td>Actual enclosure API, license, maintenance, and rounding correctness not verified. Dynamic behavior merits AOT scrutiny.</td></tr><tr><td>Sdcb.Arithmetic.Mpfr 4.2.1</td><td>Existing MIT wrapper for native MPFR, package dated March 17, 2025; native runtime components LGPL.</td><td>Use as directed-rounding backend/oracle, not a verified turnkey interval port. Native deployment and AOT must be tested.</td></tr></tbody></table></div>
+<p>Sources: <a href="#r7">[7]</a> <a href="#r8">[8]</a> <a href="#r9">[9]</a> <a href="#r10">[10]</a> <a href="#r11">[11]</a> <a href="#r12">[12]</a>. No maintained direct managed Boost.Interval port or full IEEE 1788-compliant .NET solution was verified in this bounded search. An exact GMP/MPFR native oracle or managed arbitrary-precision rational oracle remains useful regardless of production choice.</p>
+<h3>Portable conservative strategy</h3><p>For one correctly rounded finite scalar sum, the predecessor and successor of the computed value conservatively enclose the exact result. This widens even exact results, so it is not a tight directed-rounding algorithm. Apply independently to both endpoint sums. Reject overflow and nonfinite inputs in the restricted API. Do not extrapolate this to transcendental functions or fused expressions without proof. Subnormal/FTZ behavior, JIT and AOT code generation require qualification.</p>
+<pre tabindex="0"><code>public readonly record struct Bounds&lt;TUnit&gt;
+{
+    public double Lo { get; }
+    public double Hi { get; }
+    public Bounds(double lo, double hi)
+    {
+        if (!double.IsFinite(lo) || !double.IsFinite(hi) || lo &gt; hi)
+            throw new ArgumentException("Invalid finite bounds");
+        Lo = lo; Hi = hi;
+    }
+    public static bool TryAdd(Bounds&lt;TUnit&gt; a, Bounds&lt;TUnit&gt; b,
+                              out Bounds&lt;TUnit&gt; result)
+    {
+        result = default; // [0,0], meaningful only if success
+        double lo = Math.BitDecrement(a.Lo + b.Lo);
+        double hi = Math.BitIncrement(a.Hi + b.Hi);
+        if (!double.IsFinite(lo) || !double.IsFinite(hi))
+            return false;
+        result = new(lo, hi);
+        return true;
+    }
+}</code></pre>
+<p>Illustrative, uncompiled C#. Same-unit addition is type checked. For failure-atomic updates, use a local result and publish only on true; the out parameter itself resets on failure. Multiplication/division require dimension-aware result types and explicit zero policy. Default struct value is intentionally a valid zero interval.</p><h3>Feasibility and effort</h3><p>Use a readonly value type, explicit finite/infinite/empty states as needed, strong units, no reflection, no runtime code generation, and no native rounding-state manipulation in the basic backend. Target net11.0, set IsAotCompatible, publish a small verification executable with PublishAot=true for linux-x64 and win-x64, and run the same oracle corpus plus underflow/overflow, exact ties, signed zero, randomized differential tests and mutated implementations. AOT suitability is a design expectation, not a verified property. <a href="#r12">[12]</a></p><p>Estimated engineering effort: 2–5 days for alternative evaluation; 2–4 weeks for a restricted finite binary64 kernel with cross-platform tests; several months or more for a broad validated elementary-function library and rigorous standard compliance. A fresh MIT implementation avoids translating Boost code; a literal port must retain the Boost notices. Native MPFR distribution requires its separate license review. No .NET SDK was present, so neither C# compilation nor Native AOT publishing was executed.</p></section>
+<section id="applications"><h2>Engineering applications</h2><p><strong>Verified source integration:</strong> the Continuous-Collision-Detection Interval-Based project defines its interval type using Boost.Numeric.Interval, an explicit saved-state rounded arithmetic policy and Eigen matrix aliases. This proves source-level dependency, not commercial deployment or performance. <a href="#r6">[6]</a></p><p>Proposed applications, not claims of current adoption:</p><div class="table"><table><thead><tr><th scope="col">Domain</th><th scope="col">Potential application</th></tr></thead><tbody><tr><td>RegForge / calibration</td><td>Enclose interpolation error and reject inverse calibration when the slope range includes zero.</td></tr><tr><td>SPICE / numerical simulation</td><td>Bound residuals and distinguish certified convergence from an inconclusive tolerance check.</td></tr><tr><td>VeloSim / deterministic simulation</td><td>Represent uncertain analog or logical-time bounds; report overlapping event-time intervals instead of inventing an order.</td></tr><tr><td>State machines</td><td>Three-way guard decisions; explicitly defer or escalate indeterminate predicates.</td></tr><tr><td>RISCue RTOS</td><td>Host-side timing and tolerance analysis first. On target, qualify FPU context save/restore, interrupt behavior and WCET before introducing directed rounding.</td></tr><tr><td>Formal verification</td><td>Prove rational endpoint inclusion and dependency-aware rewrites in Lean, then refine to binary64 rounding and test the executable separately.</td></tr></tbody></table></div></section>
+<section id="limits"><h2>Qualification boundaries</h2><p>Repository duplicate check: 61 existing DeepDives filenames reviewed, including the two ETL entries and Boost.ICL (set-of-intervals, a different subject). No earlier dedicated Boost.Interval numerical arithmetic article was found. The check was filename-based, not a full-text audit. Selected installed Boost 1.83 for reproducibility, not the newest release.</p><p>Not performed: independent human review; latest Boost regression; Clang/MSVC, ARM or RISC-V builds; underflow, subnormal or overflow domain coverage; NaN, infinities, zero denominators; transcendental functions; arbitrary expression trees; alternate rounding policies beyond the negative probe; formal proof; assembly review; allocation instrumentation; threading or interrupts; performance benchmarks; WCET; .NET execution or AOT; automated accessibility or browser rendering audits. UBSan covered the compiled C++ harness and instantiated headers, not the prebuilt GMP oracle. Finite-domain exhaustive testing is evidence, not a general theorem. No current project implementation was inspected or modified.</p><p class="note"><strong>Takeaway:</strong> mathematical enclosure, minimal independent-operand bounds, correlated-expression range and machine-level rounding semantics are separate engineering contracts.</p></section>
+<section id="references"><h2>Primary sources</h2><p>Primary project documentation and package metadata consulted December 19, 2026. Package versions are observed, not necessarily the latest.</p><ol><li id="r1"><a href="https://www.boost.org/doc/libs/latest/libs/numeric/interval/doc/interval.htm">Boost.Interval overview and inclusion property</a></li><li id="r2"><a href="https://www.boost.org/doc/libs/latest/libs/numeric/interval/doc/rounding.htm">Rounding policies</a></li><li id="r3"><a href="https://www.boost.org/doc/libs/latest/libs/numeric/interval/doc/guide.htm">Choosing interval policies</a></li><li id="r4"><a href="https://www.boost.org/doc/libs/master/libs/numeric/interval/doc/examples.htm">Upstream examples: polynomial sign filtering</a></li><li id="r5"><a href="https://www.boost.org/library/1.88.0/numericinterval/">Boost library metadata and license</a></li><li id="r6"><a href="https://github.com/Continuous-Collision-Detection/Interval-Based/blob/master/intervalccd/interval.hpp">Continuous-Collision-Detection interval implementation</a></li><li id="r7"><a href="https://learn.microsoft.com/dotnet/api/system.math.bitincrement">Microsoft Math.BitIncrement</a></li><li id="r8"><a href="https://learn.microsoft.com/dotnet/api/system.math.bitdecrement">Microsoft Math.BitDecrement</a></li><li id="r9"><a href="https://www.nuget.org/packages/Intervals.NET/0.0.4">Intervals.NET 0.0.4</a></li><li id="r10"><a href="https://www.nuget.org/packages/ExtendedArithmetic.GenericArithmetic/3000.2.0.73">ExtendedArithmetic.GenericArithmetic 3000.2.0.73</a></li><li id="r11"><a href="https://www.nuget.org/packages/Sdcb.Arithmetic.Mpfr/4.2.1">Sdcb.Arithmetic.Mpfr 4.2.1</a></li><li id="r12"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT</a></li><li id="r13"><a href="https://gmplib.org/manual/Rational-Conversions">GMP rational conversion</a></li><li id="r14"><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License</a></li></ol></section><footer>Daily Library Deep Dive · December 19, 2026 · Self-contained HTML, no external assets or script.</footer></main></body></html>
