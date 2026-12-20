@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A kids' Monte Carlo simulation adventure with a dice-driven Mars landing laboratory.">
+<title>The Computer That Practiced a Thousand Landings! | Kids Deep Dive</title>
+<style>
+:root{color-scheme:light;--ink:#172c42;--muted:#425a6d;--paper:#f7f4e9;--blue:#123d60;--teal:#075d57;--gold:#ffda83;--line:#c5d6d7;--rust:#953f29}
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;background:var(--paper);color:var(--ink);font:1.08rem/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+a{color:#075b82;text-decoration-thickness:.12em;text-underline-offset:.18em;overflow-wrap:anywhere}a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #a33e13;outline-offset:4px}
+.skip{position:absolute;top:0;left:1rem;transform:translateY(-150%);background:white;padding:.6rem;z-index:10}.skip:focus{transform:none}
+.wrap{width:min(100% - 2rem,960px);margin:auto}header{background:#122d48;color:#fff;padding:2.8rem 0 2rem;border-bottom:8px solid #e2a45c}header a{color:#fff}h1,h2,h3{line-height:1.15;letter-spacing:-.025em}h1{font-size:clamp(2.3rem,6vw,4.1rem);max-width:19ch;margin:.5rem 0 1rem}h2{font-size:clamp(1.65rem,3.5vw,2.2rem);margin:0 0 1rem}h3{font-size:1.25rem;margin:1.4rem 0 .5rem}p{margin:.65rem 0 1rem}.eyebrow{font-size:.84rem;letter-spacing:.12em;text-transform:uppercase;font-weight:750;color:#ffda83}.deck{font-size:1.2rem;max-width:58ch}.hero{display:grid;grid-template-columns:1.3fr 1fr;gap:1.5rem;align-items:center}.hero svg{width:100%;height:auto}.chips{display:flex;flex-wrap:wrap;gap:.5rem}.chip{display:inline-block;border:1px solid #aac5dc;border-radius:99px;padding:.2rem .75rem;font-size:.85rem}.small{font-size:.92rem;color:var(--muted)}nav{margin:1.4rem 0;padding:1.2rem 1.4rem;background:#e4efeb;border-radius:1rem;border:1px solid var(--line)}nav ul{columns:2;margin:.5rem 0;padding-left:1.3rem}nav li{break-inside:avoid;padding:.2rem}
+section{margin:1.5rem 0;padding:clamp(1rem,3vw,2rem);background:#fff;border:1px solid var(--line);border-radius:1.15rem;box-shadow:0 3px 0 #d9e4df}section:target{outline:3px solid #b77938;outline-offset:3px}.kicker{font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--teal);margin:0 0 .5rem}
+.call{background:#fff2cc;border-left:5px solid #bd792e;border-radius:.4rem;padding:.8rem 1rem;margin:1rem 0}.real{border-left:5px solid #087c70;padding:.1rem 1rem;margin:1.1rem 0;background:#eff8f4;border-radius:.35rem}.imagined{border-left:5px solid #aa583e;padding:.1rem 1rem;margin:1rem 0;background:#fff0e7;border-radius:.35rem}.tag{font-weight:800;font-size:.8rem;text-transform:uppercase;letter-spacing:.07em;color:var(--teal)}.imagined .tag{color:var(--rust)}
+.cards,.controls,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}.card,.metric{background:#edf5f4;border:1px solid var(--line);border-radius:.8rem;padding:.9rem}.metric strong{display:block;font-size:clamp(1.25rem,3vw,1.65rem);font-variant-numeric:tabular-nums;line-height:1.25;margin-top:.35rem}.controls{margin:1.1rem 0}.control label{display:block;font-weight:700}.control select{width:100%;font:inherit;border:1px solid #597482;border-radius:.55rem;background:white;color:var(--ink);padding:.55rem;min-height:44px}button{font:inherit;font-weight:750;min-height:44px;padding:.6rem 1rem;border:2px solid var(--teal);border-radius:.6rem;background:var(--teal);color:white;cursor:pointer}button.secondary{color:var(--teal);background:white}.actions{display:flex;flex-wrap:wrap;gap:.7rem;margin:1rem 0}.legend{display:flex;flex-wrap:wrap;gap:1rem;font-size:.9rem}.swatch{display:inline-block;width:1.1em;height:1.1em;border:2px solid #57756c;vertical-align:-.15em;border-radius:.2em}.safe-cell{background:linear-gradient(0deg,rgba(0,95,74,calc(var(--density)*.25)),rgba(0,95,74,calc(var(--density)*.25))),#e8f7ea;border:2px solid #427c56}.outside-cell{background:linear-gradient(0deg,rgba(160,75,30,calc(var(--density)*.25)),rgba(160,75,30,calc(var(--density)*.25))),#fff0dd;border:1px dashed #a67e53}.safe-swatch{background:#e8f7ea}.outside-swatch{background:#fff0dd;border-style:dashed;border-color:#a67e53}
+.tablewrap{overflow-x:auto;margin:.7rem 0}table{border-collapse:separate;border-spacing:3px;width:100%;font-variant-numeric:tabular-nums}caption{text-align:left;font-weight:700;margin:.5rem 0}th,td{text-align:center;padding:.45rem .25rem}th{background:#e7edf0;border-radius:.25rem}#landingmap{table-layout:fixed;min-width:315px}#landingmap td{padding:.65rem .1rem;font-size:clamp(.73rem,2.5vw,1rem);font-weight:700;border-radius:.2rem}.data th,.data td{border-bottom:1px solid var(--line);text-align:left;padding:.55rem}pre{background:#142d43;color:#f0f8ff;padding:1rem;overflow:auto;border-radius:.65rem;font-size:.88rem;line-height:1.5}code{font-family:ui-monospace,Consolas,monospace}details{padding:.7rem 0;border-bottom:1px solid var(--line)}summary{font-weight:700;cursor:pointer;min-height:44px;padding:.4rem 0}footer{padding:1.8rem 0 3rem;color:var(--muted)}figure{margin:1rem 0}figcaption{color:var(--muted);font-size:.92rem}ol li,ul li{margin:.4rem 0}.formula{font-weight:750;font-size:1.2rem;overflow-wrap:anywhere}
+@media(max-width:650px){.hero{grid-template-columns:1fr}.hero svg{max-width:360px;margin:auto}nav ul{columns:1}.cards,.metrics{grid-template-columns:1fr}.controls{gap:.6rem}header{padding-top:1.7rem}.wrap{width:calc(100% - 1rem)}}
+@media print{body{background:white;font-size:11pt}header{background:white;color:#172c42;border-bottom:2px solid #172c42;padding:1rem 0}.eyebrow{color:#172c42}.hero svg,nav,.actions,.skip{display:none}section{box-shadow:none;break-inside:auto}.controls{display:none}a{color:inherit}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the adventure</a>
+<header><div class="wrap hero"><div>
+<p class="eyebrow">Kids Daily Deep Dive • Edition 67</p>
+<p><time datetime="2026-12-20">Sunday, December 20, 2026</time></p>
+<h1>The Computer That Practiced a Thousand Landings!</h1>
+<p class="deck">What if you could practice landing on Mars ten thousand times before you ever left Earth? Meet Monte Carlo simulation, the mathematics of trying many possible futures.</p>
+<div class="chips"><span class="chip">Math &amp; computing</span><span class="chip">Space</span><span class="chip">Hockey</span><span class="chip">Ages 9+</span></div>
+</div><svg viewBox="0 0 360 295" role="img" aria-labelledby="herotitle herodesc" xmlns="http://www.w3.org/2000/svg">
+<title id="herotitle">A spacecraft approaching Mars and a grid of possible landing points</title><desc id="herodesc">An orange planet beneath a small capsule. Dotted paths branch toward a landing grid, illustrating many imagined trajectories.</desc>
+<rect x="0" y="0" width="360" height="295" rx="22" fill="#193b59"/>
+<g fill="#f8e6be"><circle cx="34" cy="31" r="2"/><circle cx="94" cy="58" r="3"/><circle cx="305" cy="34" r="2"/><circle cx="277" cy="100" r="2"/><circle cx="49" cy="130" r="2"/></g>
+<path d="M0 240 Q180 100 360 240 V295 H0Z" fill="#c86d48"/><path d="M0 260 Q180 135 360 260 V295 H0Z" fill="#e09961"/>
+<g fill="none" stroke="#ffe2a3" stroke-width="2.4" stroke-dasharray="5 6"><path d="M180 70 Q100 123 90 213"/><path d="M180 70 Q155 125 155 221"/><path d="M180 70 Q212 123 223 211"/><path d="M180 70 Q260 123 280 216"/></g>
+<path d="M160 57 L170 28 H190 L200 57 L208 72 H152Z" fill="#dbe7ed" stroke="#102c46" stroke-width="3"/><circle cx="180" cy="47" r="7" fill="#5085a6"/><path d="M170 75 L180 94 L190 75" fill="#ffce69"/>
+<rect x="122" y="187" width="116" height="64" rx="7" fill="#1d6559" stroke="#f7e6b5" stroke-width="2"/>
+<g stroke="#bad8bd" stroke-width="1"><path d="M151 187V251M180 187V251M209 187V251M122 203H238M122 219H238M122 235H238"/></g>
+<g fill="#fff1bc"><circle cx="135" cy="196" r="4"/><circle cx="169" cy="229" r="4"/><circle cx="196" cy="210" r="4"/><circle cx="225" cy="239" r="4"/><circle cx="187" cy="242" r="4"/></g><text x="180" y="276" text-anchor="middle" font-size="13" fill="#172c42" font-weight="700">MANY POSSIBLE LANDINGS</text>
+</svg></div></header>
+<main id="main" class="wrap">
+<nav aria-label="Contents"><strong>Mission map</strong><ul><li><a href="#story">The big question</a></li><li><a href="#rules">How the mathematics works</a></li><li><a href="#lab">Interactive landing lab</a></li><li><a href="#evidence">Real engineering evidence</a></li><li><a href="#experiment">Two-person dice mission</a></li><li><a href="#code">Python coding challenge</a></li><li><a href="#tradeoffs">Where predictions go wrong</a></li><li><a href="#connections">Your world and Dad's work</a></li><li><a href="#quiz">Mission quiz</a></li><li><a href="#sources">Primary sources</a></li></ul></nav>
+<section id="story"><p class="kicker">01 • The big question</p><h2>One rocket. Many possible futures.</h2>
+<p>Quinn is mission pilot. Reagan is the map artist and safety engineer. Your robot is descending toward a flat landing zone. The air might be a little thicker than expected. A gust could push the spacecraft sideways. A sensor might measure something slightly wrong. How can you plan for all these possibilities?</p>
+<p>A regular simulation is a computer-made experiment. A <strong>Monte Carlo simulation</strong> repeats that experiment many times, changing uncertain inputs according to rules about how likely they are. Instead of predicting just one result, it produces a collection of possible outcomes.</p>
+<div class="call"><strong>Mission goal:</strong> Learn to tell the difference between a lucky result, a mathematical probability and a trustworthy engineering prediction.</div>
+<div class="cards"><div class="card"><strong>Probability</strong><p>The chance that something happens, from 0% (impossible) to 100% (certain).</p></div><div class="card"><strong>Trial</strong><p>One complete imaginary landing, like one play in a hockey game.</p></div><div class="card"><strong>Model</strong><p>A simplified set of rules describing the world.</p></div><div class="card"><strong>Sample</strong><p>The collection of trials we actually run.</p></div></div>
+</section>
+<section id="rules"><p class="kicker">02 • How it works</p><h2>Dice become landing coordinates</h2>
+<p>Our pretend landing field has eight columns and six rows. Two fair, independent six-sided dice choose a base column and a row. A pretend wind pushes every landing zero, one or two columns to the right. The square landing pad stays fixed in the middle of the original six-column field.</p>
+<figure><svg viewBox="0 0 450 170" width="100%" role="img" aria-labelledby="flowtitle flowdesc"><title id="flowtitle">Four stages in the simulation</title><desc id="flowdesc">Roll two dice, add a wind offset to the first die, test if the point is inside the square, then count the outcome.</desc><g fill="#dff1e9" stroke="#5c9b89" stroke-width="1.5"><rect x="5" y="20" width="100" height="115" rx="12"/><rect x="118" y="20" width="100" height="115" rx="12"/><rect x="231" y="20" width="100" height="115" rx="12"/><rect x="344" y="20" width="100" height="115" rx="12"/></g><g fill="#172c42" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12"><text x="55" y="42" font-weight="bold">1. Roll</text><text x="55" y="77" font-size="24">3, 4</text><text x="55" y="112">column, row</text><text x="168" y="42" font-weight="bold">2. Wind</text><text x="168" y="77" font-size="22">3 + 1</text><text x="168" y="112">x = 4, y = 4</text><text x="281" y="42" font-weight="bold">3. Test</text><text x="281" y="77" font-size="21">inside?</text><text x="281" y="112">Yes, for 2–5</text><text x="394" y="42" font-weight="bold">4. Count</text><text x="394" y="77" font-size="22">+1</text><text x="394" y="112">safe landing</text></g><g stroke="#172c42" stroke-width="2"><path d="M106 77h10m-4 -4 4 4 -4 4M219 77h10m-4 -4 4 4 -4 4M332 77h10m-4 -4 4 4 -4 4"/></g></svg><figcaption>Example: a roll of 3 and 4, with wind +1, lands at column 4, row 4.</figcaption></figure>
+<p>There are 6 × 6 = 36 equally likely pairs of fair dice. A pad four squares wide with no wind covers columns 2–5 and rows 2–5. That is 4 × 4 = 16 of the 36 pairs.</p>
+<p class="formula">Exact probability = 16 ÷ 36 ≈ 44.4%</p><p>In ten pretend landings, you might see four, seven or even no safe landings. In a very large set of independent trials, the observed fraction tends to get closer to the true chance. It does not have to get closer every time.</p>
+<p class="formula">Observed probability = safe landings ÷ total trials</p>
+<p>The exact probability is a property of our fair-dice model. The observed probability is an estimate from the sample. A real mission is much more complicated and often cannot be solved by counting just 36 outcomes!</p></section>
+<section id="lab"><p class="kicker">03 • Flight simulator</p><h2>Mission control: Landing Lottery Lab</h2>
+<p>Choose a pad, a wind offset and how many practice runs to perform. The computer will make a fresh reproducible sample using your selected starting number, called a seed. The heat map counts every simulated landing, not just the safe ones.</p>
+<div class="controls">
+<div class="control"><label for="width">Safe pad width (cells)</label><select id="width"><option value="2">2 × 2 — small</option><option value="4" selected>4 × 4 — medium</option><option value="6">6 × 6 — large</option></select></div>
+<div class="control"><label for="wind">Wind pushes right</label><select id="wind"><option value="0">0 cells</option><option value="1">1 cell</option><option value="2">2 cells</option></select></div>
+<div class="control"><label for="trials">Number of landings</label><select id="trials"><option>10</option><option selected>100</option><option>1000</option><option>10000</option></select></div>
+<div class="control"><label for="seed">Random seed</label><select id="seed"><option>1</option><option selected>42</option><option>2026</option><option>314159</option></select></div>
+</div><div class="actions"><button type="button" id="run">Run again (same seed)</button><button type="button" class="secondary" id="reset">Reset mission</button></div>
+<div class="metrics"><div class="metric">Exact fair-dice probability<strong id="expected">16/36 = 44.4%</strong></div><div class="metric">Observed sample<strong id="observed">Enable JavaScript</strong></div></div>
+<p><strong>Difference:</strong> <span id="difference">Run the experiment.</span></p>
+<div class="legend"><span><span class="swatch safe-swatch"></span> Solid border: safe pad</span><span><span class="swatch outside-swatch"></span> Dashed border: outside target</span><span>Darker cells = more visits; numbers give counts.</span></div>
+<div class="tablewrap" role="region" aria-label="Landing grid" tabindex="0"><table id="landingmap"><caption>Landing counts by row (y) and column (x)</caption><thead><tr><th scope="col">y / x</th><th scope="col">1</th><th scope="col">2</th><th scope="col">3</th><th scope="col">4</th><th scope="col">5</th><th scope="col">6</th><th scope="col">7</th><th scope="col">8</th></tr></thead><tbody id="heatbody"></tbody></table></div>
+<p id="summary" role="status" aria-live="polite" aria-atomic="true">Enable JavaScript to calculate the sample.</p>
+<noscript><p>JavaScript is off. Use the dice activity below instead. The exact probability for the default setup is 16/36.</p></noscript>
+<div class="call"><strong>Three missions:</strong><ol><li>Keep the medium pad and no wind. Compare 10, 100 and 10,000 trials.</li><li>Change the seed. Does the exact answer move? Does the observed answer move?</li><li>Try a six-cell pad and two cells of wind. Even the biggest pad can miss some landings. Can you explain why?</li></ol></div>
+<details><summary>Mission answers and engineering notes</summary><p>The exact medium-pad answer is 16/36 with zero or one cell of wind, and 12/36 with two. This plateau is a feature of the uniform dice model. The big pad with wind +2 has 24/36 safe pairs. Changing the seed leaves exact probability unchanged, but generally changes the sample. All results from one seed are reproducible; the longer runs contain the shorter run's prefix.</p><p>The lab uses a small Park–Miller pseudorandom generator (multiplier 16807, modulus 2147483647) with a nonzero seed. Its state has 2,147,483,646 possible nonzero values, split into six equal bins. Successive outputs are deterministic and are not truly independent dice. It is used here for transparent teaching, not mission qualification or security.</p></details>
+</section>
+<section id="evidence"><p class="kicker">04 • Evidence, not fantasy</p><h2>Engineers really do this</h2>
+<div class="real"><p class="tag">Documented mission engineering • 2018</p><h3>InSight: thousands of Mars practice landings</h3><p>In a NASA/JPL interview, entry, descent and landing lead Rob Grover described running batches of 8,000 simulations, varying such things as lander mass, engine performance and atmospheric conditions. Over development, the team had performed millions of simulated landings. The computer was testing many possible versions of a landing, not physically dropping millions of spacecraft. <a href="#s1">[1]</a></p></div>
+<div class="real"><p class="tag">Documented mission engineering • 2012</p><h3>Curiosity: 8,001 computed trajectories</h3><p>NASA's supercomputing team reported that a guided-entry Monte Carlo run used 8,001 individual trajectory integrations and took about 90 minutes. These numerical experiments helped the team reduce landing risk before Curiosity landed in Gale Crater. <a href="#s2">[2]</a></p></div>
+<div class="real"><p class="tag">Documented engineering • 2023</p><h3>Orion and Artemis: millions of possible scenarios</h3><p>NASA described using its Flight Sciences Lab to model spacecraft dynamics and flight software under many conditions. Monte Carlo runs help engineers quantify risk and evaluate requirements; the lab contributed to Artemis I. <a href="#s3">[3]</a></p></div>
+<div class="real"><p class="tag">Documented research • 2014</p><h3>Invisible particles in space</h3><p>NASA researchers used Geant4, a particle-transport simulator, to calculate radiation energy spectra behind materials such as aluminum and gallium arsenide. They compared results with ground measurements when available. It was a modeling study, not a claim that every prediction was correct. <a href="#s4">[4]</a></p></div>
+<div class="imagined"><p class="tag">Imaginary challenge — not a real mission</p><h3>Build a rescue robot for an ice moon</h3><p>Invent a map of Europa with safe blue regions and rough orange regions. Imagine uncertain wind-like drift from a thruster, not real weather on Europa. Could your simulated robot choose a landing target far enough away from danger? Our dice lab is a toy model, not an actual Europa landing algorithm.</p></div></section>
+<section id="experiment"><p class="kicker">05 • Hands-on mission • 15–20 min</p><h2>Two dice, one landing field</h2>
+<p><strong>Materials:</strong> two ordinary six-sided dice (or roll one die twice), paper, pencil, colored pencils and a ruler. No electricity or special tools.</p>
+<ol><li>Draw an eight-column by six-row grid. Label columns 1–8 left to right and rows 1–6 bottom to top.</li><li>Reagan can design the map: mark columns 2–5 and rows 2–5 as a safe square, and outline it with a thick solid line.</li><li>Quinn rolls a die for the column and a second die for the row. Add no wind at first. Place a tally mark in that cell and record whether it is safe.</li><li>Complete ten rolls each, without discarding misses. Add your counts and calculate the fraction of safe landings.</li><li>Repeat twenty rolls with wind +2. Add two to the first die only. Compare the observed results with 16/36 and 12/36, respectively.</li><li>Swap jobs. Discuss how you could get more evidence without changing the experiment.</li></ol>
+<div class="tablewrap"><table class="data"><caption>Copy this mission log into a notebook</caption><thead><tr><th scope="col">Wind</th><th scope="col">Trials</th><th scope="col">Safe</th><th scope="col">Outside</th><th scope="col">Exact</th></tr></thead><tbody><tr><td>0</td><td>20</td><td>___</td><td>___</td><td>16/36</td></tr><tr><td>+2</td><td>20</td><td>___</td><td>___</td><td>12/36</td></tr></tbody></table></div>
+<p>For a second experiment, draw all 36 dice pairs and count the successful ones without rolling. This is called <strong>exhaustive enumeration</strong>. For a small problem it is even better than guessing with thousands of samples.</p></section>
+<section id="code"><p class="kicker">06 • Code corner</p><h2>Teach Python to roll dice</h2>
+<p>Python's standard <code>random</code> library generates pseudorandom numbers. With a grown-up, install Python 3 if needed, save the following as <code>landing.py</code>, then run <code>python landing.py</code> (or <code>py landing.py</code> on Windows). No pip packages or internet connection are needed after installation.</p>
+<pre><code>import random
+
+def trial(rng, width=4, wind=0):
+    x = rng.randint(1, 6) + wind
+    y = rng.randint(1, 6)
+    lo = (8 - width) // 2
+    hi = lo + width - 1
+    return lo &lt;= x &lt;= hi and lo &lt;= y &lt;= hi
+
+rng = random.Random(42)
+for n in (10, 100, 1000, 10000):
+    hits = sum(trial(rng) for _ in range(n))
+    print(f"{hits}/{n}: {hits/n:.1%}")
+</code></pre>
+<p>In Python, <code>randint(1, 6)</code> includes both endpoints. The Boolean answer from <code>trial</code> counts as 1 when safe, 0 when outside. The four batches use successive parts of the generator's stream, unlike the browser lab, which restarts for each setting. Python uses a different generator (Mersenne Twister), so do not expect identical sequences.</p>
+<p><strong>Modify it:</strong> change <code>trial(rng)</code> to <code>trial(rng, wind=2)</code>. Predict what will happen. Then try a different seed. Repeat with width 2 or 6.</p>
+<h3>Library integration and licensing</h3><p><code>random</code> comes with Python and can be imported in another script or test suite without any third-party library. Python software is distributed under the Python Software Foundation License Version 2, with notices for incorporated components; see the official license. <a href="#s5">[5]</a> <a href="#s6">[6]</a> The code here is an original teaching example; this page includes no external libraries, copied documentation code, photos or network-dependent assets. Repository licensing, if any, governs distribution of this lesson.</p>
+<details><summary>See the browser's complete simulation logic</summary><pre><code>function isSafe(x,y,w){const lo=(8-w)/2,hi=lo+w-1;return x&gt;=lo&amp;&amp;x&lt;=hi&amp;&amp;y&gt;=lo&amp;&amp;y&lt;=hi;}
+
+function exact(w,wind){let n=0;for(let y=1;y&lt;=6;y++)for(let x=1;x&lt;=6;x++)if(isSafe(x+wind,y,w))n++;return n;}
+
+function makeDie(seed){let state=seed;return ()=&gt;{state=(state*16807)%2147483647;return 1+Math.floor((state-1)/357913941);};}
+
+function simulate(w,wind,n,seed){const die=makeDie(seed),counts=Array(48).fill(0);let hits=0;for(let i=0;i&lt;n;i++){const x=die()+wind,y=die();counts[(y-1)*8+x-1]++;if(isSafe(x,y,w))hits++;}return {hits,counts};}</code></pre><p>The interface calls these same functions whenever a control changes. The exact result enumerates the 36 possibilities; the sampled result actually rolls two simulated dice on each iteration.</p></details>
+</section>
+<section id="tradeoffs"><p class="kicker">07 • Think like a scientist</p><h2>More runs do not fix a wrong model</h2>
+<div class="cards"><div class="card"><strong>What it does well</strong><p>Explores many combinations. Reveals how often a model succeeds. Lets teams reproduce experiments with seeds.</p></div><div class="card"><strong>What it costs</strong><p>More trials require more time and computing power. A detailed spacecraft model can take much longer than our tiny dice model.</p></div><div class="card"><strong>What it can miss</strong><p>If engineers never include a broken sensor, a simulation cannot tell them how that failure would affect the mission. Uncertain inputs can also be related, rather than independent.</p></div><div class="card"><strong>How to build trust</strong><p>Compare with real measurements, check simple cases with exact math, use independent test cases, and record assumptions and seeds.</p></div></div>
+<p>For independent fair trials, the typical sampling error in an estimated fraction scales like 1 divided by the square root of the number of trials. To make that error about ten times smaller usually takes about one hundred times as many trials. This is a rule about statistical variation, not a guarantee on any single run.</p>
+<p>Our map assumes uniform dice, a fixed shift, a square safe region and no actual spacecraft physics. The code is deterministic. Rare events, correlated failures and incorrect assumptions need different and more careful analysis. A result of zero failures is not proof that failure is impossible.</p>
+<div class="call"><strong>Engineer’s rule:</strong> distinguish verification (did we implement our rules correctly?) from validation (do these rules describe the world well enough?). Both matter.</div></section>
+<section id="connections"><p class="kicker">08 • From your rink to Dad's lab</p><h2>Where you can use this idea</h2>
+<p><strong>Quinn and Reagan on the ice:</strong> Imagine a skater takes ten shots and a goalie saves seven. Is seven out of ten a permanent goalie skill number? No! Try many sets of ten pretend shots using a model, or record actual practice shots. Real outcomes also depend on the shooter, position, screens and fatigue. Our dice lab is not a hockey performance predictor.</p>
+<p><strong>Art meets data:</strong> Reagan can create a different color pattern for each landing count and label each with a number. A heat map is a picture that tells a mathematical story. Quinn can try to find a landing-zone size that balances safety against the cost of clearing more ground.</p>
+<p><strong>GRACE-C:</strong> Dad's spacecraft engineering connects to this question. NASA's future GRACE-C mission will measure changes in Earth's gravity to help track changing water and ice. <a href="#s7">[7]</a> Engineers need to understand the uncertainty of measurements. Our simulation teaches one way of exploring uncertainty; it is not a description of the mission's actual analysis software.</p>
+<p><strong>VeloSim and SharpHDL:</strong> A computer circuit can be tested with different sequences of inputs. Random test cases can uncover surprises, while exact verification can prove some properties under stated assumptions. Those approaches complement each other.</p>
+<p><strong>TinyTMR and CA4096:</strong> Imaginary faults can be introduced into a model to see whether repeated logic masks mistakes. And deterministic number sequences, like those investigated in cellular automata, remind us that looking random is not the same as being truly random. These are conceptual connections, not claims that these projects use this lesson's algorithm.</p></section>
+<section id="quiz"><p class="kicker">09 • Mission debrief</p><h2>Six quick brain challenges</h2>
+<details><summary>1. How many equally likely pairs can two fair six-sided dice make?</summary><p>36, since 6 × 6 = 36.</p></details>
+<details><summary>2. With the medium pad and no wind, how many pairs are safe?</summary><p>16 pairs, giving 16/36 or about 44.4%.</p></details>
+<details><summary>3. What happens when you use the same seed and settings again?</summary><p>The browser generates the same sequence and result.</p></details>
+<details><summary>4. Does 10,000 successful simulations prove a real mission cannot fail?</summary><p>No. The model could omit important events, and rare failures might not appear in the sample.</p></details>
+<details><summary>5. Why not use a calculator to count all the possible outcomes instead?</summary><p>For our simple dice model you can, and it gives an exact answer. Real missions may have hundreds of changing inputs and continuous values, so full enumeration is often impractical.</p></details>
+<details><summary>6. How would you make a model of hockey practice more realistic?</summary><p>Possible answers include using measured shot locations, different shooters, goalie positioning, or changes with fatigue, then comparing predictions with real results.</p></details>
+<p class="call"><strong>Takeaway:</strong> A simulation is a safe place to make mistakes. But good engineers test their simulations, too.</p></section>
+<section id="sources"><p class="kicker">10 • Source notebook</p><h2>Read what the engineers said</h2><p>Primary sources checked December 20, 2026. External links require internet access; the lesson and simulation do not.</p>
+<ol>
+<li id="s1"><a href="https://www.jpl.nasa.gov/podcasts/on-a-mission-season-1/season-1-the-insight-mission-to-mars/episode-01-getting-to-mars-is-hard/">NASA JPL, Getting to Mars is Hard</a> (2018). InSight interview, approximately 16 minutes in; 8,000-trial batches and randomized parameters.</li>
+<li id="s2"><a href="https://nas.nasa.gov/SC12/demos/demo35.html">NASA Advanced Supercomputing, Designing Curiosity's Perfect Landing on Mars</a> (SC12, 2012). 8,001 trajectory integrations and approximate run duration.</li>
+<li id="s3"><a href="https://www.nas.nasa.gov/SC23/research/project8.html">NASA, Simulating Millions of Trips to the Moon and Back</a> (SC23, 2023). Artemis and Orion simulation use.</li>
+<li id="s4"><a href="https://ntrs.nasa.gov/citations/20140008577">NASA Technical Reports Server, Geant4 Predictions of Energy Spectra in Typical Space Radiation Environment</a> (2014). Research abstract describing materials, particle simulations and comparison with available measurements.</li>
+<li id="s5"><a href="https://docs.python.org/3/library/random.html">Python documentation: random</a>. Generator, seeds, integer bounds and security limitations.</li>
+<li id="s6"><a href="https://docs.python.org/3/license.html">Python history and license</a>. PSF licensing and other incorporated software notices.</li>
+<li id="s7"><a href="https://science.nasa.gov/mission/grace-c/">NASA Science: GRACE-C</a>. Future Earth gravity and water-cycle mission.</li>
+<li id="s8"><a href="https://www.nist.gov/publications/concepts-principles-and-methods-assessment-measurement-uncertainty">NIST: Concepts, Principles, and Methods for the Assessment of Measurement Uncertainty</a>. Further reading on propagating uncertainty through a measurement model.</li>
+</ol></section>
+</main><footer class="wrap"><strong>Kids Daily Deep Dive • 2026-12-20</strong><p>Original illustrations and teaching code. No tracking, accounts, external runtime dependencies, or personal information is collected. The landing simulation is an educational model, not a flight safety tool.</p></footer>
+<script>
+"use strict";
+function isSafe(x,y,w){const lo=(8-w)/2,hi=lo+w-1;return x>=lo&&x<=hi&&y>=lo&&y<=hi;}
+
+function exact(w,wind){let n=0;for(let y=1;y<=6;y++)for(let x=1;x<=6;x++)if(isSafe(x+wind,y,w))n++;return n;}
+
+function makeDie(seed){let state=seed;return ()=>{state=(state*16807)%2147483647;return 1+Math.floor((state-1)/357913941);};}
+
+function simulate(w,wind,n,seed){const die=makeDie(seed),counts=Array(48).fill(0);let hits=0;for(let i=0;i<n;i++){const x=die()+wind,y=die();counts[(y-1)*8+x-1]++;if(isSafe(x,y,w))hits++;}return {hits,counts};}
+
+function mount(doc){
+ const get=id=>doc.getElementById(id);
+ const w=get("width"),wind=get("wind"),n=get("trials"),seed=get("seed");
+ const pct=(a,b)=>(100*a/b).toFixed(1)+"%";
+ function render(){
+ const width=Number(w.value),shift=Number(wind.value),trials=Number(n.value),s=Number(seed.value);
+ const {hits,counts}=simulate(width,shift,trials,s);
+ const e=exact(width,shift);
+ get("expected").textContent=e+"/36 = "+pct(e,36);
+ get("observed").textContent=hits+"/"+trials+" = "+pct(hits,trials);
+ get("difference").textContent=(100*(hits/trials-e/36)).toFixed(1)+" percentage points (sample minus exact)";
+ const max=Math.max(...counts,1);
+ const body=get("heatbody");body.replaceChildren();
+ for(let y=6;y>=1;y--){
+ const row=doc.createElement("tr");const th=doc.createElement("th");th.scope="row";th.textContent=String(y);row.append(th);
+ for(let x=1;x<=8;x++){const count=counts[(y-1)*8+x-1],safe=isSafe(x,y,width);
+ const td=doc.createElement("td");td.className=safe?"safe-cell":"outside-cell";td.textContent=String(count);td.setAttribute("aria-label","x "+x+", y "+y+", "+(safe?"safe":"outside target")+", "+count+" landings");td.style.setProperty("--density",String(count/max));row.append(td);}
+ body.append(row);
+ }
+ get("summary").textContent="Seed "+s+". "+hits+" safe landings and "+(trials-hits)+" outside the target. Exact model: "+e+" of 36 equally likely dice pairs.";
+ }
+ for(const el of [w,wind,n,seed])el.addEventListener("change",render);
+ get("run").addEventListener("click",render);
+ get("reset").addEventListener("click",()=>{w.value="4";wind.value="0";n.value="100";seed.value="42";render();});
+ render();
+}
+mount(document);
+</script>
+</body></html>
