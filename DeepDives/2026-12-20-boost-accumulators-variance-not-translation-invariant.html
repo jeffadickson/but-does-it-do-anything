@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Boost.Accumulators: exact variance oracles, translation sensitivity, and .NET alternatives."><title>Boost.Accumulators — Variance is not translation-invariant in floating point | 2026-12-20</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f0;--panel:#fff;--fg:#17242c;--muted:#465967;--accent:#00676a;--line:#c4d0d3;--code:#edf2f3}
+@media(prefers-color-scheme:dark){:root{--bg:#101c24;--panel:#182833;--fg:#eff5f7;--muted:#b8cbd5;--accent:#8ce1dc;--line:#435762;--code:#12212a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.04rem/1.65 system-ui,sans-serif}main,header,footer{max-width:78rem;margin:auto;padding:1.4rem clamp(1rem,4vw,3.5rem)}header{padding-top:3rem;border-bottom:1px solid var(--line)}h1,h2,h3{line-height:1.2;letter-spacing:-.02em}h1{font-size:clamp(2rem,5vw,3.8rem);max-width:23ch;margin:.4em 0}h2{font-size:clamp(1.5rem,3vw,2rem);margin-top:2.6rem}h3{font-size:1.2rem}p{max-width:78ch}a{color:var(--accent);text-underline-offset:.18em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}nav{background:var(--panel);border:1px solid var(--line);padding:1rem 1.5rem;border-radius:.6rem}nav ol{columns:2;column-gap:2rem;padding-left:1.5rem}nav li{break-inside:avoid}pre{overflow:auto;background:var(--code);padding:1rem;border-radius:.5rem;border:1px solid var(--line);font-size:.86rem;line-height:1.5}code{font-family:ui-monospace,Consolas,monospace}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:.55rem .7rem;border-bottom:1px solid var(--line);vertical-align:top}caption{text-align:left;font-weight:600;margin-bottom:.5rem}.scroll{overflow-x:auto}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1rem;margin:1.4rem 0}.stats div{background:var(--panel);border:1px solid var(--line);padding:1rem;border-radius:.5rem}.stats strong{display:block;font-size:2rem;color:var(--accent);line-height:1.2}.eyebrow{font-size:.85rem;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}.note{border-left:4px solid var(--accent);padding:.4rem 1rem;background:var(--panel)}.muted,figcaption{color:var(--muted)}figure{margin:1.5rem 0}svg{max-width:100%;height:auto}footer{border-top:1px solid var(--line)}@media(max-width:600px){nav ol{columns:1}th,td{padding:.45rem;font-size:.88rem}}@media print{:root{--bg:#fff;--panel:#fff;--fg:#000;--muted:#333;--accent:#005555;--line:#bbb;--code:#f4f4f4}pre{white-space:pre-wrap;overflow-wrap:anywhere}header,main,footer{padding:0}nav{break-inside:avoid}}
+</style></head><body>
+<header><a href="#main">Skip to content</a><p class="eyebrow">Daily C++ Library Deep Dive · <time datetime="2026-12-20">December 20, 2026</time></p><h1>Boost.Accumulators: Variance is not translation-invariant in floating point</h1><p>Streaming statistics, numerical conditioning, and reproducible verification. A variance algorithm can be algebraically correct and still report a negative variance, zero for changing data, or a different answer for reversed samples.</p><p class="muted">C++20 laboratory · Boost 1.83 tested · Boost Software License 1.0</p></header>
+<main id="main"><div class="stats"><div><strong>1,280</strong>distinct ordered datasets per build</div><div><strong>3,840</strong>variance comparisons per build</div><div><strong>0</strong>centered results outside 10<sup>−12</sup> absolute tolerance</div><div><strong>2</strong>passing build configurations</div></div>
+<nav aria-label="Table of contents"><h2 style="margin-top:0">Contents</h2><ol><li><a href="#overview">The library</a></li><li><a href="#math">Why variance fails</a></li><li><a href="#experiment">Experimental results</a></li><li><a href="#source">Reproduce the laboratory</a></li><li><a href="#contracts">Engineering contracts</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#uses">Applications and adoption</a></li><li><a href="#limits">Review and limitations</a></li><li><a href="#refs">References</a></li></ol></nav>
+<section id="overview"><h2>1. The library</h2><p>Boost.Accumulators is a template framework for computing incremental statistics. An accumulator set specifies a sample type and a list of feature tags. Dependencies are resolved by the framework, so features can reuse state such as count, mean and moments. Feeding an observation updates the selected features; extractors retrieve results. This is a useful alternative to retaining every sample. Features include weighted statistics, rolling windows, covariance, higher moments and approximate quantiles. The selected variance algorithms use constant state and constant work per observation and extraction; that does not automatically extend to all features or guarantee no allocation or bounded latency.</p><p>The library was added in Boost 1.36. It is distributed under the permissive Boost Software License 1.0; preserve required notices when distributing source or derivative source. The variance example uses headers only. It does not use Boost.Serialization.</p><h3>Why use it?</h3><p>A telemetry processing pipeline can maintain mean and noise estimates while consuming each sample once. A simulator can accumulate event latency, and a scientific pipeline can summarize residuals. Compared with a two-pass algorithm, the tradeoff is storage and streaming convenience against numerical conditioning and update-order sensitivity.</p></section>
+<section id="math"><h2>2. Why variance fails</h2><p>For n observations the population variance is V = Σ(xᵢ − μ)²/n. For an unbiased sample variance estimator under the usual independent identical-distribution assumptions, use Σ(xᵢ − μ)²/(n−1), n &gt; 1. The Boost features tested here return the population normalization. The user guide calls these sample variance calculations, so explicitly verify the denominator rather than infer it from the name. Boost issue 43 also records a documentation concern about the iterative formula.</p><h3>Lazy versus iterative</h3><p>The lazy implementation evaluates E[x²] − E[x]². Although exactly equivalent in real arithmetic, subtraction of nearly equal large moments destroys low-order bits. For an offset B with unit-scale fluctuations, the two large terms scale as B² while the desired answer is at most 0.25 in our corpus. The iterative implementation uses a running mean and the recurrence Vₙ = ((n−1)/n)Vₙ₋₁ + (xₙ−μₙ)²/(n−1). It avoids the final large subtraction but still rounds the evolving mean and can lose the fluctuations at large offsets.</p>
+<figure><svg viewBox="0 0 680 170" role="img" aria-labelledby="diagramtitle diagramdesc"><title id="diagramtitle">Centering binary observations</title><desc id="diagramdesc">Values at B and B plus one become zero and one by subtracting B. Both have identical mathematical variance, but centered arithmetic preserves small differences.</desc><g stroke="currentColor" fill="none" stroke-width="2"><path d="M60 55H280M400 55H620M310 55H370m-10-8 10 8-10 8"/><path d="M80 45v20M260 45v20M420 45v20M600 45v20"/></g><g fill="currentColor" font-size="16" text-anchor="middle"><text x="80" y="90">B</text><text x="260" y="90">B + 1</text><text x="420" y="90">0</text><text x="600" y="90">1</text><text x="340" y="32">−B</text><text x="170" y="134">Absolute coordinate</text><text x="510" y="134">Local coordinate</text></g><g fill="var(--accent)"><circle cx="80" cy="55" r="6"/><circle cx="260" cy="55" r="6"/><circle cx="420" cy="55" r="6"/><circle cx="600" cy="55" r="6"/></g></svg><figcaption>Translation preserves exact variance, but not necessarily the intermediate floating-point operations. Center before accumulation if a physically meaningful reference is available.</figcaption></figure>
+<p class="note"><strong>Important distinction:</strong> centering can mitigate arithmetic cancellation only when the input differences still exist. If B = 2<sup>53</sup>, B+1 is rounded to B under nearest-even binary64 arithmetic; no downstream algorithm can recover the original distinction. The test deliberately stops at 2<sup>52</sup>, where both inputs are representable.</p></section>
+<section id="experiment"><h2>3. Experimental results</h2><p>Enumerate every ordered binary sequence of eight observations (256 patterns), and translate each by B = 0, 2<sup>20</sup>, 2<sup>26</sup>, 2<sup>40</sup>, and 2<sup>52</sup>. Three independent accumulator instances process each dataset: lazy raw, iterative raw and iterative centered using the known B. The laboratory checks that every supplied input retains its exact unit difference. An independent integer oracle sums squared differences over all unordered pairs: V = Σᵢ&lt;ⱼ(xᵢ−xⱼ)²/n². Because differences are 0 or ±1 and n² = 64, the result is an exactly representable dyadic rational. A second closed form is k(8−k)/64 for k ones, yielding a maximum variance of 0.25. The pairwise oracle does not share the library recurrence.</p>
+<div class="scroll"><table><caption>Counts exceeding absolute error 10⁻¹² (out of 256 datasets per row)</caption><thead><tr><th scope="col">Offset B</th><th scope="col">Lazy raw</th><th scope="col">Iterative raw</th><th scope="col">Iterative centered</th><th scope="col">Raw iterative reversal differences</th></tr></thead><tbody><tr><th scope="row">0</th><td>0</td><td>0</td><td>0</td><td>148</td></tr><tr><th scope="row">2²⁰</th><td>0</td><td>244</td><td>0</td><td>212</td></tr><tr><th scope="row">2²⁶</th><td>254</td><td>252</td><td>0</td><td>212</td></tr><tr><th scope="row">2⁴⁰</th><td>254</td><td>252</td><td>0</td><td>212</td></tr><tr><th scope="row">2⁵²</th><td>255</td><td>253</td><td>0</td><td>232</td></tr></tbody></table></div>
+<p>Both builds produced identical printed metrics. Reversal counts compare exact double values for each ordered mask and its reversed mask; each differing reversal pair contributes two. These comparisons include tiny discrepancies below tolerance, as at B=0. The experiment measures sensitivity, not the frequency of errors in natural telemetry.</p>
+<div class="scroll"><table><caption>Maximum absolute errors and failure signatures</caption><thead><tr><th scope="col">B</th><th scope="col">Lazy max error</th><th scope="col">Iterative max error</th><th scope="col">Lazy negative</th><th scope="col">Lazy false zero</th><th scope="col">Iterative false zero</th></tr></thead><tbody><tr><th scope="row">0</th><td>0</td><td>8.33e−17</td><td>0</td><td>0</td><td>0</td></tr><tr><th scope="row">2²⁰</th><td>0</td><td>4.52e−11</td><td>0</td><td>0</td><td>0</td></tr><tr><th scope="row">2²⁶</th><td>1.1875</td><td>2.94e−9</td><td>22</td><td>223</td><td>0</td></tr><tr><th scope="row">2⁴⁰</th><td>0.25</td><td>5.10e−5</td><td>0</td><td>254</td><td>0</td></tr><tr><th scope="row">2⁵²</th><td>4.503599627370496e15</td><td>1.0897321428571429</td><td>24</td><td>85</td><td>1</td></tr></tbody></table></div>
+<p>The centered maximum error was 8.3266726846886741e−17 in every row. Across all 1,280 datasets per build the lazy algorithm exceeded tolerance 763 times, raw iterative 1,001 times, and centered iterative zero times. The raw iterative negative count was zero in this corpus. The higher count for iterative raw does not imply it is generally less accurate: the lazy method happened to be exact at the two smallest offsets while its large-offset errors were vastly worse.</p>
+<p>CTest passes when the centered acceptance contract and intentional negative controls are satisfied. It does not certify the two uncentered algorithms. Across both configurations there were 7,680 algorithm/oracle comparisons and 2,560 centered acceptance comparisons. The oracle, input representability and all results being finite were checked in each case.</p></section>
+<section id="source"><h2>4. Reproduce the laboratory</h2><p>Save the following blocks as <code>lab.cpp</code> and <code>CMakeLists.txt</code> in the same directory. The full harness below was compiled using GCC 14.2.0, Boost 1.83.0, CMake 3.31.6 and Ninja 1.12.1. It uses explicit exceptions rather than assertions, so tests remain active in Release. C++20 is selected for integration, not because the library needs it.</p><h3>lab.cpp</h3><pre tabindex="0"><code>#include &lt;boost/accumulators/accumulators.hpp&gt;
+#include &lt;boost/accumulators/statistics/stats.hpp&gt;
+#include &lt;boost/accumulators/statistics/variance.hpp&gt;
+#include &lt;array&gt;
+#include &lt;algorithm&gt;
+#include &lt;cmath&gt;
+#include &lt;iostream&gt;
+#include &lt;iomanip&gt;
+#include &lt;stdexcept&gt;
+namespace ba = boost::accumulators;
+using Lazy = ba::accumulator_set&lt;double, ba::stats&lt;ba::tag::variance(ba::lazy)&gt;&gt;;
+using Online = ba::accumulator_set&lt;double, ba::stats&lt;ba::tag::variance&gt;&gt;;
+struct Metrics {
+    int mismatch = 0, negative = 0, collapsed = 0;
+    double max_error = 0;
+    void observe(double v, double exact) {
+        if (!std::isfinite(v)) throw std::runtime_error("nonfinite");
+        double e = std::abs(v - exact);
+        mismatch += e &gt; 1e-12;
+        negative += v &lt; 0;
+        collapsed += v == 0 &amp;&amp; exact &gt; 0;
+        max_error = std::max(max_error, e);
+    }
+};
+int main() {
+    std::cout &lt;&lt; std::setprecision(17);
+    int total = 0;
+    for (int exponent : {0, 20, 26, 40, 52}) {
+        double base = exponent == 0 ? 0 : std::ldexp(1.0, exponent);
+        Metrics lazy, online, centered;
+        std::array&lt;double, 256&gt; results{};
+        for (unsigned mask = 0; mask &lt; 256; ++mask) {
+            Lazy a; Online b, c;
+            std::array&lt;int, 8&gt; bits{};
+            for (unsigned j = 0; j &lt; 8; ++j) {
+                bits[j] = (mask &gt;&gt; j) &amp; 1u;
+                double x = base + bits[j];
+                if (x - base != bits[j]) throw std::runtime_error("input loss");
+                a(x); b(x); c(x - base);
+            }
+            int pairs = 0;
+            for (int i = 0; i &lt; 8; ++i)
+                for (int j = i + 1; j &lt; 8; ++j) {
+                    int d = bits[i] - bits[j]; pairs += d*d;
+                }
+            double exact = pairs / 64.0;
+            lazy.observe(ba::variance(a), exact);
+            online.observe(ba::variance(b), exact);
+            centered.observe(ba::variance(c), exact);
+            results[mask] = ba::variance(b);
+            ++total;
+        }
+        int reversed_diff = 0;
+        for (unsigned m = 0; m &lt; 256; ++m) {
+            unsigned rev = 0;
+            for (unsigned j = 0; j &lt; 8; ++j) rev |= ((m &gt;&gt; j)&amp;1u) &lt;&lt; (7-j);
+            reversed_diff += results[m] != results[rev];
+        }
+        auto show = [](const Metrics&amp; m) {
+            std::cout &lt;&lt; ' ' &lt;&lt; m.mismatch &lt;&lt; '/' &lt;&lt; m.negative &lt;&lt; '/'
+                      &lt;&lt; m.collapsed &lt;&lt; '/' &lt;&lt; m.max_error;
+        };
+        std::cout &lt;&lt; "exponent=" &lt;&lt; exponent;
+        show(lazy); show(online); show(centered);
+        std::cout &lt;&lt; " reverse=" &lt;&lt; reversed_diff &lt;&lt; '\n';
+        if (centered.mismatch || centered.negative || centered.collapsed)
+            throw std::runtime_error("centered variance failure");
+        if (exponent == 40 &amp;&amp; lazy.mismatch == 0)
+            throw std::runtime_error("negative control missing");
+        if (exponent == 52 &amp;&amp; online.mismatch == 0)
+            throw std::runtime_error("online negative control missing");
+    }
+    std::cout &lt;&lt; "datasets=" &lt;&lt; total &lt;&lt; '\n';
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(variance_lab LANGUAGES CXX)
+find_package(Boost 1.83 REQUIRED)
+add_executable(variance_lab lab.cpp)
+target_link_libraries(variance_lab PRIVATE Boost::headers)
+target_compile_features(variance_lab PRIVATE cxx_std_20)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(variance_lab PRIVATE -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off)
+endif()
+option(UBSAN "Instrument the lab" OFF)
+if(UBSAN AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(variance_lab PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+  target_link_options(variance_lab PRIVATE -fsanitize=undefined)
+endif()
+enable_testing()
+add_test(NAME variance_lab COMMAND variance_lab)</code></pre><h3>Build and run</h3><pre tabindex="0"><code>cmake -S . -B build-Release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-Release
+ctest --test-dir build-Release -V
+cmake -S . -B build-Debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DUBSAN=ON
+cmake --build build-Debug
+ctest --test-dir build-Debug -V</code></pre><p>On Debian-like systems install a C++20 compiler, CMake, Ninja and Boost development headers. For a new build, pin the Boost version and compiler; the minimum version above alone is not a reproducibility lock. The actual configure emitted a CMake CMP0167 developer warning concerning FindBoost. Configuring with <code>find_package(Boost 1.83 CONFIG REQUIRED)</code> is a possible improvement when the distribution supplies BoostConfig.cmake; that revised line was not tested here. Both compiled builds passed without compiler warnings. UBSan covers the instantiated header code, not every possible dependency path.</p>
+<h3>Raw output (both builds)</h3><p>Each quadruple is mismatch/negative/false-zero/max-error; order is lazy raw, iterative raw, iterative centered.</p><pre tabindex="0"><code>exponent=0 0/0/0/0 0/0/0/8.3266726846886741e-17 0/0/0/8.3266726846886741e-17 reverse=148
+exponent=20 0/0/0/0 244/0/0/4.518030394251582e-11 0/0/0/8.3266726846886741e-17 reverse=212
+exponent=26 254/22/223/1.1875 252/0/0/2.9447532745585647e-09 0/0/0/8.3266726846886741e-17 reverse=212
+exponent=40 254/0/254/0.25 252/0/0/5.1012156265128894e-05 0/0/0/8.3266726846886741e-17 reverse=212
+exponent=52 255/24/85/4503599627370496 253/0/1/1.0897321428571429 0/0/0/8.3266726846886741e-17 reverse=232
+datasets=1280
+100% tests passed, 0 tests failed out of 1</code></pre></section>
+<section id="contracts"><h2>5. Engineering contracts</h2><p>For a bounded telemetry statistic, define the meaning of count, units, normalization, reference coordinate, valid input range and what happens on nonfinite input or counter overflow. A negative result is a diagnostic, not a physical variance; silently clamping it to zero can disguise numerical failure. For empty sets and one sample, state whether a result is undefined or zero, and never use a default value as evidence of successful observation.</p><p>For reproducible parallel simulation, preserve a stable sample order or a fixed merge tree. Merging mean and M2 is mathematically associative but its floating-point realization need not be. For two disjoint sets of counts nA and nB, means μA and μB, M2A and M2B, compute δ = μB−μA, n = nA+nB, μ = μA+δ nB/n, and M2 = M2A+M2B+δ² nA nB/n; then V = M2/n. Empty sets must be handled separately. Guard integer count overflow and avoid premature product overflow. A fixed merge schedule is necessary but not sufficient for cross-architecture bitwise reproducibility: FMA, floating environment, math implementations and compiler settings also matter.</p><p>Tradeoffs: for a replayable bounded batch, a two-pass centered algorithm with compensated summation may be preferable; for true streaming choose a numerically conditioned recurrence; for exact reference results use integer or rational sums if a bounded quantized domain is available. Rolling windows are a separate numerical problem because removal and insertion can accumulate drift; periodically rebuilding a window may help but was not tested.</p></section>
+<section id="dotnet"><h2>6. Should this be ported to .NET 11?</h2><p><strong>Recommendation: use an existing solution and adapt the numerical contracts. Do not port Boost.Accumulators wholesale.</strong> The .NET ecosystem already provides meaningful overlap. Direct managed Boost.Accumulators ports were not verified in this search, but this is not evidence of a gap.</p>
+<div class="scroll"><table><caption>Managed options checked December 20, 2026</caption><thead><tr><th scope="col">Option</th><th scope="col">Capabilities and maturity</th><th scope="col">AOT and licensing</th></tr></thead><tbody><tr><th scope="row">Framework LINQ, Math, generic math</th><td>Sum, Average, Min/Max, numeric interfaces and span-based custom kernels; no equivalent streaming feature registry established. Generic math exists since .NET 7.</td><td>Framework primitives are an appropriate starting point; specific publish not tested. Core runtime MIT.</td></tr><tr><th scope="row">Math.NET Numerics 5.0.0</th><td>Established managed numerical library; stable package published 2022, newer 6.0 prerelease listed. RunningStatistics supports mean, population and sample variance, skewness, kurtosis and Combine; no fixed-memory or error-bound guarantee inferred.</td><td>MIT. Pure managed core; Native AOT of selected path not verified. Avoid reflection-based serialization assumptions.</td></tr><tr><th scope="row">RunningStatistics</th><td>OnlineStats.jl-inspired managed package, with merge, variance, moments, approximate quantiles and histograms. Search index showed 3.2.0 while opened page showed 3.1.0; evaluate pinned versions rather than asserting latest. Smaller ecosystem than Math.NET.</td><td>MIT as listed for 3.1.0; verify chosen version. AOT untested.</td></tr><tr><th scope="row">Restricted value-type accumulator</th><td>Small custom centered or exact quantized kernel with explicit contracts; proposed, not an existing product.</td><td>Reflection-free design plausible for Native AOT; MIT for independently written code, retain Boost notices if adapting source.</td></tr></tbody></table></div>
+<h3>Illustrative managed verification probe (not compiled)</h3><pre tabindex="0"><code>using System;
+using MathNet.Numerics.Statistics;
+
+var raw = new RunningStatistics();
+var local = new RunningStatistics();
+double origin = Math.ScaleB(1.0, 52);
+for (int i = 0; i &lt; 8; ++i)
+{
+    double x = origin + (i &amp; 1);
+    raw.Push(x);
+    local.Push(x - origin);
+}
+Console.WriteLine($"raw={raw.PopulationVariance:R}");
+Console.WriteLine($"local={local.PopulationVariance:R}");
+if (!double.IsFinite(local.PopulationVariance) ||
+    Math.Abs(local.PopulationVariance - 0.25) &gt; 1e-12)
+    throw new InvalidOperationException("Centered variance mismatch");</code></pre>
+<p>Suggested evaluation: create a net11.0 console project using the installed .NET 11 SDK, add MathNet.Numerics 5.0.0, save the example as Program.cs, run under JIT and publish with Native AOT. Compare the entire 1,280-case corpus and merge trees, record exact encodings and numerical error, and inspect trim/AOT diagnostics. Do not assert that Math.NET's raw output matches Boost; it has a different implementation. No SDK was available today.</p><pre tabindex="0"><code>dotnet new console -n VarianceProbe -f net11.0
+cd VarianceProbe
+dotnet add package MathNet.Numerics --version 5.0.0
+# Replace Program.cs with the probe.
+dotnet run -c Release
+dotnet publish -c Release -r linux-x64 -p:PublishAot=true
+# Run the resulting native executable as well.</code></pre>
+<p>Proposed differentiation: <code>RunningVariance&lt;TUnit&gt;</code> with a typed reference frame and population/sample result distinctions; explicit empty state, checked counters, finite-domain validation and failure-atomic updates. For binary or small integer inputs, exact sufficient statistics (n, Σx, Σx²) with proven integer bounds give a particularly attractive formal model; generic floating-point kernels should use a carefully specified rounding policy. Do not conflate Native AOT suitability with real-time suitability or absence of GC activity.</p><p>Estimated work (not commitments): 1–3 engineering days to compare existing packages; 1–3 weeks for a restricted typed kernel plus cross-language oracle tests; months for broad feature parity, including weighted, rolling, approximate quantile and serialization contracts. The narrow kernel is the only plausible new library unless evaluation reveals a material missing capability.</p></section>
+<section id="uses"><h2>7. Applications and adoption</h2><p><strong>Verified source-level integration:</strong> the public dacli project includes Boost.Accumulators statistics in its acc.cpp and extracts variance in its processing code. This demonstrates downstream source use, not market penetration, active maintenance, production deployment or independent accuracy qualification. No broader production adoption was established.</p><div class="scroll"><table><caption>Proposed applications (not verified adoption)</caption><thead><tr><th scope="col">Domain</th><th scope="col">Application</th></tr></thead><tbody><tr><th scope="row">RISCue RTOS</th><td>Host-side characterization of event latency; target-side use only after memory, FPU, interrupt and WCET qualification.</td></tr><tr><th scope="row">VeloSim</th><td>Canonical event-order statistics, deterministic partition/merge policies and simulation residual diagnostics.</td></tr><tr><th scope="row">RegForge</th><td>Centered calibration residual variance with units and exact rational oracle comparisons.</td></tr><tr><th scope="row">SPICE</th><td>Noise and convergence residual summaries without retaining every sample.</td></tr><tr><th scope="row">State machines</th><td>Per-state dwell statistics and explicit insufficient-observation guards.</td></tr><tr><th scope="row">Lean</th><td>Prove pairwise variance identity, exact translation invariance, normalization and bounded sufficient-statistic updates; floating-point refinement is separate.</td></tr></tbody></table></div></section>
+<section id="limits"><h2>8. Review and limitations</h2><p>Reviewed 62 existing DeepDives filenames via the repository directory, including ETL on October 24, Boost.Histogram and Boost.Interval. No previous dedicated Accumulators article appeared. Incidental mentions were not exhaustively searched.</p><p>Technical self-review included inspecting the installed variance implementation, checking the algebraic population normalization, using an independent exact pairwise oracle, and testing both optimized and sanitizer builds with intentional negative controls. No independent human review or formal proof. Tests cover one sample type, exactly eight samples, binary variations and five translations, not general real-valued distributions, empty/one-sample behavior, weights, rolling statistics, nonfinite inputs, overflow, underflow, signed zero, different rounding modes, merge implementations, concurrent updates, allocation failures, performance, other compilers/architectures, newer Boost or WCET. No .NET compilation, Native AOT publish or package benchmark. Accessibility-oriented semantic markup, high-contrast themes, table captions and text alternatives are provided; no browser or screen-reader audit was performed. Local Windows synchronization was not performed. Repository publication status is checked separately from this article.</p></section>
+<section id="refs"><h2>9. Primary references</h2><ol><li><a href="https://www.boost.org/library/latest/accumulators/">Boost.Accumulators library overview</a></li><li><a href="https://www.boost.org/doc/libs/latest/doc/html/accumulators/user_s_guide.html">Boost user guide: statistics and variance</a></li><li><a href="https://github.com/boostorg/accumulators/blob/boost-1.83.0/include/boost/accumulators/statistics/variance.hpp">Boost variance implementation (1.83)</a></li><li><a href="https://github.com/boostorg/accumulators/issues/43">Boost issue 43: variance documentation</a></li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License</a></li><li><a href="https://github.com/kirilligum/dacli/blob/master/acc.cpp">dacli source: acc.cpp</a></li><li><a href="https://numerics.mathdotnet.com/api/MathNet.Numerics.Statistics/RunningStatistics.htm">Math.NET RunningStatistics API</a></li><li><a href="https://www.nuget.org/packages/MathNet.Numerics/5.0.0">Math.NET Numerics package</a></li><li><a href="https://github.com/mathnet/mathnet-numerics">Math.NET Numerics source and license</a></li><li><a href="https://www.nuget.org/packages/RunningStatistics/">RunningStatistics package</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/standard/generics/math">Microsoft generic math</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT</a></li></ol><p class="muted">Sources consulted December 20, 2026. Source and package listings are evidence of documented capabilities, not proof of runtime correctness.</p></section>
+</main><footer><p><strong>Takeaway:</strong> algebraic invariance, input representability, numerical conditioning, and reproducible execution are separate contracts.</p><p>Daily Library Deep Dive · December 20, 2026</p></footer></body></html>
