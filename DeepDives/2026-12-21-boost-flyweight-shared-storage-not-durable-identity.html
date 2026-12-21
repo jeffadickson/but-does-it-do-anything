@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Boost.Flyweight — Shared storage is not durable identity | December 21, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f9fb;--paper:#fff;--fg:#172b3b;--muted:#435565;--line:#c9d4dd;--accent:#075f62;--code:#eaf0f5;--link:#005b86}
+@media(prefers-color-scheme:dark){:root{--bg:#101a23;--paper:#192832;--fg:#e8f1f5;--muted:#b8cbd5;--line:#435663;--accent:#87ded4;--code:#101b24;--link:#9cddff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.65 system-ui,sans-serif}a{color:var(--link);text-underline-offset:.2em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.skip{position:absolute;left:-10000px}.skip:focus{left:1rem;top:1rem;background:var(--paper);padding:.5rem}header,main,footer{max-width:75rem;margin:auto;padding:clamp(1rem,4vw,3rem)}header{padding-bottom:1rem}header p{max-width:70ch}.eyebrow{font-size:.85rem;text-transform:uppercase;letter-spacing:.12em;color:var(--accent);font-weight:700}h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.1;letter-spacing:-.04em;margin:.4em 0}h2{font-size:1.65rem;line-height:1.25;margin-top:0}h3{line-height:1.3}section,nav{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:clamp(1rem,3vw,2rem);margin-bottom:1.3rem;scroll-margin:1rem}p,li{max-width:85ch}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:1rem;margin:1.5rem 0}.metric{padding:1rem;border:1px solid var(--line);border-radius:8px;background:var(--paper)}.metric strong{display:block;font-size:1.8rem;color:var(--accent);line-height:1.2}.sub,figcaption,footer{color:var(--muted)}nav ol{columns:2;column-gap:2rem}nav li{break-inside:avoid}pre{overflow:auto;background:var(--code);padding:1rem;border-radius:8px;font-size:.86rem;line-height:1.5;tab-size:4}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}pre code{overflow-wrap:normal}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{text-align:left;vertical-align:top;padding:.65rem;border-bottom:1px solid var(--line)}th{font-weight:700}caption{text-align:left;color:var(--muted);padding-bottom:.5rem}.scroll{overflow-x:auto}.bar{height:1.2rem;background:var(--line);border-radius:4px;overflow:hidden;margin:.2rem 0 .8rem}.bar span{display:block;height:100%;background:var(--accent)}figure{margin:1rem 0}svg{width:100%;height:auto;max-width:42rem;display:block;margin:auto}aside{border-left:4px solid var(--accent);padding:.2rem 1rem;margin:1rem 0}footer{font-size:.9rem} @media(max-width:640px){nav ol{columns:1}th,td{min-width:8rem}}@media print{:root{--bg:white;--paper:white;--fg:#111;--muted:#444;--line:#bbb;--accent:#075f62;--code:#f4f4f4;--link:#005b86}header,main,footer{padding:0}section,nav{border:none;padding:.4rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#111}h2{break-after:avoid}figure{break-inside:avoid}}
+</style></head><body><a class="skip" href="#content">Skip to article</a>
+<header><div class="eyebrow">Daily library deep dive · <time datetime="2026-12-21">December 21, 2026</time></div><h1>Boost.Flyweight<br>Shared storage is not durable identity</h1><p>A policy-based C++ library for interning immutable values, reducing duplicate construction and representing repeated structural data. Today's experiments distinguish value equality, sharing, lifetime and semantic identity.</p><p class="sub">C++20 laboratory · Boost 1.83 tested · Boost Software License 1.0 · No external assets</p>
+<div class="metrics"><div class="metric"><strong>4,096 → 16</strong>Live string handles / distinct values</div><div class="metric"><strong>32 → 8 B</strong>Measured object / handle size</div><div class="metric"><strong>256 vs 128</strong>Constructed payloads, two policies</div><div class="metric"><strong>2 / 2</strong>Build configurations passed CTest</div></div></header>
+<main id="content"><nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#idea">The pattern</a></li><li><a href="#memory">Memory model</a></li><li><a href="#lifetime">Lifetime experiment</a></li><li><a href="#keys">Key completeness and identity</a></li><li><a href="#lab">Reproduce the C++20 lab</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#uses">Adoption and engineering uses</a></li><li><a href="#limits">Verification limits</a></li><li><a href="#refs">Primary references</a></li></ol></nav>
+<section id="idea"><h2>1. The pattern</h2><p>A flyweight separates shared immutable data from the per-object context that refers to it. A factory maps equivalent keys to a common stored object; each handle keeps a small reference to that object. In C++ this can avoid replicating the entire value inside every node of a large graph. Boost supplies interchangeable factories, lifetime tracking, synchronization and domain tags. [1, 2]</p>
+<figure><svg viewBox="0 0 460 170" role="img" aria-labelledby="dtitle ddesc"><title id="dtitle">Four handles sharing two immutable entries</title><desc id="ddesc">Handles one, two and four point to value A. Handle three points to value B.</desc><g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="10" y="12" width="100" height="34" rx="5"/><rect x="122" y="12" width="100" height="34" rx="5"/><rect x="234" y="12" width="100" height="34" rx="5"/><rect x="346" y="12" width="100" height="34" rx="5"/><path d="M60 46 L120 110 M172 46 L150 110 M284 46 L340 110 M396 46 L180 110"/><rect x="75" y="110" width="150" height="42" rx="6"/><rect x="265" y="110" width="150" height="42" rx="6"/></g><g fill="currentColor" font-size="13" text-anchor="middle"><text x="60" y="34">Handle 1</text><text x="172" y="34">Handle 2</text><text x="284" y="34">Handle 3</text><text x="396" y="34">Handle 4</text><text x="150" y="136">Shared value A</text><text x="340" y="136">Shared value B</text></g></svg><figcaption>Conceptual layout, not a measured heap graph. Per-instance metadata remains outside the shared object.</figcaption></figure>
+<pre tabindex="0"><code>#include &lt;boost/flyweight.hpp&gt;
+#include &lt;string&gt;
+using Symbol = boost::flyweight&lt;std::string&gt;;
+// Each live handle below refers to the same stored string.
+Symbol a("clock_enable"), b("clock_enable");</code></pre>
+<p>The full tested program below uses explicit strings, separate domains, and key/value construction. The abbreviated snippet illustrates syntax, not a complete translation unit. Values are exposed as const references; any indirect mutable state inside a value must still be governed by the application. Do not retain a borrowed reference beyond the lifetime of the owning handle under a reclaiming policy.</p>
+<p>Key/value flyweights distinguish the inexpensive lookup key from the potentially expensive value. This is useful for parsed parameter tables, compiled expressions, and immutable descriptors. [3] The upstream examples also illustrate structural sharing in trees, formatted text and memoization. These are examples, not evidence of production adoption. [5]</p></section>
+<section id="memory"><h2>2. Memory model: measure diversity before choosing</h2><p>Let N be the handle count, M the count of distinct values, T the average bytes for one ordinary value (including its owned heap storage), P the handle size and H the per-factory-entry overhead. Ignoring shared fixed overhead and container slack, the approximate costs are N×T versus N×P + M×(T+H). Sharing wins when M/N is less than (T−P)/(T+H), assuming T&gt;P. This follows the upstream cost model [4]; it is not an allocation guarantee.</p>
+<div class="scroll"><table><caption>Measured sizes and derived illustration on this Linux build</caption><thead><tr><th scope="col">Quantity</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">sizeof(std::string)</th><td>32 bytes</td></tr><tr><th scope="row">sizeof(flyweight&lt;std::string&gt;)</th><td>8 bytes</td></tr><tr><th scope="row">4,096 element objects, ordinary</th><td>131,072 bytes</td></tr><tr><th scope="row">4,096 element objects, handles</th><td>32,768 bytes</td></tr><tr><th scope="row">Illustrative element-only reduction</th><td>98,304 bytes (75%)</td></tr><tr><th scope="row">Distinct shared strings</th><td>16, verified by pairwise address comparisons</td></tr></tbody></table></div>
+<figure><div>Ordinary element objects — 128 KiB</div><div class="bar" aria-hidden="true"><span style="width:100%"></span></div><div>Handle element objects — 32 KiB</div><div class="bar" aria-hidden="true"><span style="width:25%"></span></div><figcaption>Element storage only. Excludes vector spare capacity, heap characters, factory entries, buckets, bookkeeping, allocator overhead and static state. No RSS or actual heap savings were measured.</figcaption></figure>
+<p>For illustration, if T=128, P=8 and H=40 bytes, the modeled diversity break-even is 120/168 ≈ 71.4%. With T=16 and the same assumed overhead, break-even falls to 8/56 ≈ 14.3%. These are hypothetical parameters, not measurements. Unique-heavy or tiny values can cost more than storing them directly. Hashing, synchronization and cache misses can dominate runtime; benchmark realistic cardinality and access patterns.</p></section>
+<section id="lifetime"><h2>3. Lifetime experiment: recycling versus retention</h2><p>The default reference-tracked configuration removes an entry after its last handle is released. The no-tracking configuration intentionally retains entries until shutdown. [2] I constructed two simultaneous handles for each of 128 keys, dropped both, then repeated the entire sequence. The payload is noncopyable and counts construction and destruction.</p>
+<div class="scroll"><table><caption>Measured per build, before revision tests</caption><thead><tr><th scope="col">Policy</th><th scope="col">Constructions after pass 1</th><th scope="col">After pass 2</th><th scope="col">Live after all handles gone</th></tr></thead><tbody><tr><th scope="row">Reference tracked</th><td>128 (derived from checked live state and total)</td><td>256</td><td>0</td></tr><tr><th scope="row">No tracking</th><td>128 (live count checked)</td><td>128</td><td>128</td></tr></tbody></table></div>
+<p>Each iteration checked that simultaneous handles refer to the same stored object under each policy, giving 512 address-equality checks. The retained policy avoided rebuilding those 128 values on the second pass, at the cost of retaining all of them. A drifting, unbounded set of keys turns retention into unbounded application memory demand. Conversely, reclamation can cause repeated work and allocator churn. Neither policy is a fixed-capacity guarantee. Destruction at program exit was not explicitly verified.</p>
+<aside><p><strong>Engineering rule:</strong> choose the factory's lifetime to match the semantic lifetime of the data. Do not use a process-global retained cache for an unbounded input vocabulary.</p></aside></section>
+<section id="keys"><h2>4. Key completeness and identity</h2><p>The second experiment deliberately violates the semantic key contract. The payload constructor consults an external revision number, but the key is only an integer identifier. With a live revision-1 handle, a revision-2 request for the same key still retrieves revision 1. Once the tracked handles disappear, the next lookup constructs revision 2. Under no tracking, a previously cached revision-1 object remains even with no outstanding handles.</p>
+<div class="scroll"><table><caption>Negative controls reproduced in both builds</caption><thead><tr><th scope="col">Scenario</th><th scope="col">Observed version</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><th scope="row">Tracked, old handle live</th><td>1</td><td>Same key selects old value</td></tr><tr><th scope="row">Tracked, old handles released</th><td>2</td><td>Reconstructed value after reclamation</td></tr><tr><th scope="row">No tracking, no previous live handles</th><td>1</td><td>Entry remains in the factory</td></tr></tbody></table></div>
+<p>This is not a Boost defect. The application has supplied an incomplete key. A correct design incorporates schema revision, units, calibration version, options and every other semantic input needed to identify an immutable value. Alternatively, create an explicitly scoped catalog per revision. A tag distinguishes factory domains by type; it does not encode changing runtime state.</p>
+<p>The tagged-string test produced two distinct live addresses for equal text in different factories, while the two handles in one factory shared an address. Thus address equality can demonstrate live sharing within a known factory, but address inequality cannot prove unequal values across factories. Never serialize a pointer, use it as a stable symbol identifier, or assume insertion order is a canonical ID. Allocator reuse, process restart and module boundaries are additional reasons.</p>
+<h3>Proposed correction</h3><p>Define a key such as (catalog revision, logical symbol ID), use immutable construction that depends only on that key, and persist explicit canonical IDs or versioned content. For deterministic simulation assign IDs from a frozen sorted catalog, not a hash-table traversal or thread scheduling order. For structural hash-consing, canonicalize commutative operands only when mathematically and operationally valid, and always resolve hash collisions with equality.</p></section>
+<section id="lab"><h2>5. Reproduce the C++20 lab</h2><p>Save the complete source as <code>lab.cpp</code>. The deliberately stale-key assertions are intended negative controls; they pass when the documented cache behavior is observed. The check function remains active in optimized builds.</p><pre tabindex="0"><code>#include &lt;boost/flyweight.hpp&gt;
+#include &lt;boost/flyweight/key_value.hpp&gt;
+#include &lt;boost/flyweight/no_tracking.hpp&gt;
+#include &lt;boost/flyweight/tag.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+namespace fw = boost::flyweights;
+void check(bool b) { if (!b) throw std::runtime_error("check failed"); }
+
+template&lt;int Domain&gt; struct Payload {
+    static inline int built = 0, live = 0, revision = 1;
+    int id, version;
+    explicit Payload(int k) : id(k), version(revision) { ++built; ++live; }
+    Payload(const Payload&amp;) = delete;
+    Payload&amp; operator=(const Payload&amp;) = delete;
+    ~Payload() { --live; }
+};
+using Ref = fw::flyweight&lt;fw::key_value&lt;int, Payload&lt;0&gt;&gt;&gt;;
+using Keep = fw::flyweight&lt;fw::key_value&lt;int, Payload&lt;1&gt;&gt;, fw::no_tracking&gt;;
+struct AT {}; struct BT {};
+using A = fw::flyweight&lt;std::string, fw::tag&lt;AT&gt;&gt;;
+using B = fw::flyweight&lt;std::string, fw::tag&lt;BT&gt;&gt;;
+
+int main() {
+    constexpr int N = 128;
+    for (int pass = 0; pass &lt; 2; ++pass) {
+        for (int k = 0; k &lt; N; ++k) {
+            {
+                Ref a(k), b(k);
+                Keep c(k), d(k);
+                check(std::addressof(a.get()) == std::addressof(b.get()));
+                check(std::addressof(c.get()) == std::addressof(d.get()));
+                check(a.get().id == k &amp;&amp; c.get().id == k);
+                check(Payload&lt;0&gt;::live == 1);
+            }
+            check(Payload&lt;0&gt;::live == 0);
+            check(Payload&lt;1&gt;::live == (pass == 0 ? k + 1 : N));
+        }
+    }
+    check(Payload&lt;0&gt;::built == 2*N &amp;&amp; Payload&lt;1&gt;::built == N);
+    std::cout &lt;&lt; "overlap checks=" &lt;&lt; 4*N &lt;&lt; ", ref constructions="
+              &lt;&lt; Payload&lt;0&gt;::built &lt;&lt; ", retained constructions="
+              &lt;&lt; Payload&lt;1&gt;::built &lt;&lt; ", retained live=" &lt;&lt; Payload&lt;1&gt;::live &lt;&lt; '\n';
+
+    Payload&lt;0&gt;::revision = 1;
+    {
+        Ref old(999);
+        Payload&lt;0&gt;::revision = 2;
+        Ref requested(999);
+        check(requested.get().version == 1); // deliberately incomplete key
+        check(std::addressof(old.get()) == std::addressof(requested.get()));
+    }
+    Ref fresh(999);
+    check(fresh.get().version == 2);
+    Payload&lt;1&gt;::revision = 2;
+    Keep stale(0);
+    check(stale.get().version == 1); // no live handles previously, still cached
+
+    A a(std::string("same")); A a2(std::string("same")); B b(std::string("same"));
+    check(a.get() == b.get());
+    check(std::addressof(a.get()) == std::addressof(a2.get()));
+    check(std::addressof(a.get()) != std::addressof(b.get()));
+
+    std::vector&lt;std::string&gt; raw;
+    std::vector&lt;fw::flyweight&lt;std::string&gt;&gt; shared;
+    raw.reserve(4096); shared.reserve(4096);
+    for (int i = 0; i &lt; 4096; ++i) {
+        std::string s = std::string(80, 'x') + std::to_string(i % 16);
+        raw.push_back(s); shared.emplace_back(s);
+    }
+    for (int i = 0; i &lt; 4096; ++i) {
+        check(raw[i] == shared[i].get());
+        check(std::addressof(shared[i].get()) == std::addressof(shared[i%16].get()));
+    }
+    for (int i = 0; i &lt; 16; ++i)
+        for (int j = i+1; j &lt; 16; ++j)
+            check(std::addressof(shared[i].get()) != std::addressof(shared[j].get()));
+    std::cout &lt;&lt; "string handles=" &lt;&lt; shared.size() &lt;&lt; ", distinct values=16"
+              &lt;&lt; ", sizeof(string)=" &lt;&lt; sizeof(std::string)
+              &lt;&lt; ", sizeof(handle)=" &lt;&lt; sizeof(shared[0])
+              &lt;&lt; ", Boost=" &lt;&lt; BOOST_LIB_VERSION &lt;&lt; '\n';
+    std::cout &lt;&lt; "all checks passed\n";
+}</code></pre>
+<h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.16)
+project(flyweight_lab LANGUAGES CXX)
+find_package(Boost 1.83 CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+add_executable(lab lab.cpp)
+target_compile_features(lab PRIVATE cxx_std_20)
+target_link_libraries(lab PRIVATE Boost::headers Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME flyweight_lab COMMAND lab)</code></pre>
+<p>Use a Boost installation exporting the CMake package and headers target (tested Debian Boost 1.83); install Ninja and a C++20 compiler. Upstream also documents vcpkg and Conan installation [1]. The library is header-only for this example; serialization requires Boost.Serialization linkage, and the default POSIX locking policy can require threads [6].</p>
+<pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  '-DCMAKE_CXX_FLAGS=-fsanitize=undefined -fno-sanitize-recover=all'
+cmake --build debug
+ctest --test-dir debug -V</code></pre>
+<h3>Observed output (both configurations)</h3><pre tabindex="0"><code>overlap checks=512, ref constructions=256, retained constructions=128, retained live=128
+string handles=4096, distinct values=16, sizeof(string)=32, sizeof(handle)=8, Boost=1_83
+all checks passed
+100% tests passed, 0 tests failed out of 1</code></pre>
+<p>The 4,096 string checks verify text equality and sharing independently; all 120 pairs of distinct strings are checked for distinct live addresses. Total per build: 1,536 loop assertions plus one construction assertion, four revision assertions, three tag assertions, 8,192 string assertions and 120 distinct-pair assertions = 9,856 explicit checks. Across two builds: 19,712. These counts are derived from source, not an instrumented assertion counter.</p></section>
+<section id="dotnet"><h2>6. Should this be ported to .NET 11?</h2><p><strong>Recommendation: adapt concepts; do not port the complete library.</strong> Managed references already eliminate the need to store full objects inline in each handle. The important gaps are policy and application semantics, not basic sharing. A scoped immutable symbol table may be valuable; first use existing primitives and string-specific libraries.</p>
+<div class="scroll"><table><caption>Verified documentation versus proposed designs, as researched December 21, 2026</caption><thead><tr><th scope="col">Alternative</th><th scope="col">Semantics and maturity</th><th scope="col">Limitations</th></tr></thead><tbody><tr><th scope="row">String.Intern / IsInterned</th><td>Long-established runtime string interning; .NET 11 documented [9]</td><td>Runtime retention can persist until shutdown; requires a string instance; no application scope or generic values</td></tr><tr><th scope="row">CommunityToolkit.HighPerformance StringPool 8.4.2</th><td>MIT, March 25, 2026 package; net8.0 and netstandard targets; configurable and span-based [10, 11]</td><td>Best-effort cache and reset; not permanent reference equality, not generic key/value storage. .NET 11 and AOT not executed.</td></tr><tr><th scope="row">Dictionary / ConcurrentDictionary&lt;K,V&gt;</th><td>Mature framework collections; explicit ownership; arbitrary keys</td><td>Strong retention until removal; GetOrAdd delegate may run multiple times under contention [12]</td></tr><tr><th scope="row">WeakReference&lt;T&gt; / ConditionalWeakTable</th><td>GC-aware building blocks; conditional weak table uses object identity, not arbitrary structural equality</td><td>Weak targets have nondeterministic lifetimes; stale keys require cleanup in a custom weak interner; conditional table is not a value interner [14]</td></tr><tr><th scope="row">Scoped symbol catalog</th><td>Proposed typed immutable descriptors, capacity limits and deterministic IDs</td><td>Requires explicit lifecycle, overflow, equality and concurrency tests</td></tr></tbody></table></div>
+<p>Searches for managed generic interners and direct Boost.Flyweight ports did not establish a maintained, API-equivalent direct port. This is a limited search, not evidence that no alternative exists. The observed Toolkit package is a mature ecosystem candidate, but package availability is not proof of exact behavioral equivalence or production use. For strings, prefer the Toolkit for temporary-buffer deduplication where best-effort sharing is sufficient. Microsoft's AOT documentation specifically warns that string literals need not be interned in Native AOT; do not assume literal identity. [9]</p>
+<h3>A narrow, illustrative managed implementation (not run)</h3><p>Use a complete key, and retain Lazy values to avoid repeated expensive initialization of the winning dictionary entry. The dictionary may create multiple inexpensive Lazy wrappers under contention; only the winning wrapper's Value is evaluated by this code. This is a strong, unbounded, scoped-by-owner cache; it does not implement reference-count reclamation or reset races. Lazy caches exceptions in this mode, so production code needs an explicit failure/retry policy and must avoid recursive initialization of the same key.</p><pre tabindex="0"><code>using System;
+using System.Collections.Concurrent;
+using System.Threading;
+
+var table = new ConcurrentDictionary&lt;Key, Lazy&lt;Descriptor&gt;&gt;();
+Descriptor Get(Key key) =&gt;
+    table.GetOrAdd(key, static k =&gt;
+        new Lazy&lt;Descriptor&gt;(() =&gt; new Descriptor(k),
+            LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+var old = Get(new Key(1, 7));
+var same = Get(new Key(1, 7));
+var revised = Get(new Key(2, 7));
+if (!ReferenceEquals(old, same) || ReferenceEquals(old, revised))
+    throw new Exception("Identity contract failed");
+
+readonly record struct Key(int Revision, int Id);
+sealed record Descriptor(Key Key);</code></pre>
+<p>To evaluate: create a net11.0 console project, replace Program.cs with the example, run it, then publish with <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code> and execute the binary. Also test win-x64 and arm64 where supported. Native AOT does not imply no allocations, deterministic collection or hard real-time guarantees; verify trimming/AOT warnings, generic code size, and the actual target runtime. [13] No SDK was installed today.</p>
+<h3>Effort, value and licensing</h3><p>Engineering estimates: 1–3 days for a comparative prototype and memory benchmark; 1–3 weeks for a typed scoped catalog with deterministic IDs, capacity rejection and cross-language golden vectors; several additional weeks for a generic weak/reclaiming concurrent interner with fault and contention testing. Full Boost API parity is not justified absent a measured requirement. A clean managed implementation using framework primitives can use an appropriate permissive project license; if translating Boost source, preserve the applicable BSL-1.0 notices. Toolkit is MIT; verify dependency notices. Boost's permissive license is not a real-time or correctness certification. [7]</p>
+<p>Suggested acceptance tests: same key implies equal immutable semantic value; different revisions never alias logically; capacity rejection leaves catalog unchanged; serialized IDs independent of insertion schedule; expired references never masquerade as new values; cross-language results agree; and benchmark peak memory and churn on actual workloads. Lean can model the finite catalog, injective IDs and canonicalization independently of implementation. A proof or benchmark has not been performed.</p></section>
+<section id="uses"><h2>7. Verified adoption and proposed uses</h2><p><strong>Actual downstream source integration:</strong> RDKit's UFF force-field parameter implementation uses a key/value Boost flyweight indexed by parameter text with no tracking, and retrieves a pointer to the stored parameter collection. [8] This is a concrete example of retaining parsed scientific parameters. It is not a claim about the memory consumption, deployed installations or performance of RDKit.</p>
+<div class="scroll"><table><caption>Proposed applications; projects were not inspected or modified</caption><thead><tr><th scope="col">Domain</th><th scope="col">Potential use and qualification</th></tr></thead><tbody><tr><th scope="row">SharpHDL / compiler IR</th><td>Intern immutable expression nodes or signal descriptors; include width, signedness, operation and context in keys</td></tr><tr><th scope="row">VeloSim</th><td>Share immutable event descriptors; persist stable IDs, not addresses; preserve deterministic replay</td></tr><tr><th scope="row">SPICE</th><td>Share model-card parameter sets; include temperature, model revision and all relevant options</td></tr><tr><th scope="row">RISCue RTOS</th><td>Host-generated static symbol catalogs and fixed arrays on target; avoid default dynamic factories in hard real-time paths</td></tr><tr><th scope="row">State machines</th><td>Intern immutable guard descriptions; keep state instance, timers and mutable transition state separate</td></tr><tr><th scope="row">Strongly typed .NET</th><td>SymbolId&lt;TDomain&gt; and explicit catalog revision, immutable descriptors, checked capacity</td></tr></tbody></table></div>
+<p>Default hashing and locking introduce contention and potentially allocation. Removing locking only makes sense under a demonstrated single-thread/external synchronization contract. For RTOS use, prefer a generated immutable table or custom bounded factory only after proving lifecycle and allocation bounds; a no-tracking policy alone does not provide either.</p></section>
+<section id="limits"><h2>8. Verification limits and review record</h2><p>Reviewed 63 filenames in the repository's DeepDives directory, through December 20, including both ETL filenames. No dedicated Boost.Flyweight article found. Selected this library because of its compiler and scientific-computing applications and available installed headers.</p><div class="scroll"><table><thead><tr><th scope="col">Requirement</th><th scope="col">Result</th></tr></thead><tbody><tr><th scope="row">Toolchain</th><td>GCC 14.2.0, Boost 1.83, CMake 3.31.6, Ninja 1.12.1, Linux x86-64; C++20 feature level (GNU extensions enabled by toolchain default)</td></tr><tr><th scope="row">Release with warnings as errors</th><td>1/1 CTest passed</td></tr><tr><th scope="row">Debug with undefined behavior sanitizer</th><td>1/1 CTest passed; no reported UBSan failure</td></tr><tr><th scope="row">Semantic negative controls</th><td>Stale revision and cross-domain identity observed</td></tr><tr><th scope="row">Initial compiler issue</th><td>Forward-declared tag types were rejected in Boost.Parameter's type traits. Defined complete empty tags, rebuilt without suppressing warnings; both configurations passed.</td></tr><tr><th scope="row">Managed code</th><td>Illustrative only; dotnet executable unavailable</td></tr><tr><th scope="row">Performance</th><td>Object sizes and construction counters measured; heap/RSS/throughput not measured</td></tr></tbody></table></div>
+<p>Technical review: examined value lifetime and no-dangling-address comparisons, revision isolation, counter scope, explicit Release checks, memory-model assumptions, and C# dictionary factory semantics. The embedded C++ and CMake listings reproduce the final laboratory text. No independent human review, formal proof, concurrency stress, TSan, ASan, allocation-failure injection, cross-module sharing, serializer tests, newest Boost version tests, Windows/ARM execution, target WCET, or automated browser/accessibility audit was performed. UBSan covers the built code, not every runtime dependency. The test domain is deliberately small and does not establish universal correctness. The HTML uses semantic headings, labeled diagrams, responsive layouts, keyboard-focusable code and print styles; these are design features rather than audited accessibility conformance.</p>
+<p><strong>Conclusion:</strong> value equality, shared live storage, cache lifetime and durable semantic identity are distinct contracts. Use flyweights where redundancy and expensive immutable construction justify factory costs. Do not confuse a fast representation with a stable external identifier.</p></section>
+<section id="refs"><h2>9. Primary references</h2><p>Consulted December 21, 2026. Upstream documentation can describe versions newer than the locally tested Boost 1.83.</p><ol><li><a href="https://www.boost.org/library/latest/flyweight/">Boost library overview and installation</a></li><li><a href="https://www.boost.org/latest/libs/flyweight/doc/tutorial/configuration.html">Boost configuration and tracking policies</a></li><li><a href="https://www.boost.org/latest/libs/flyweight/doc/tutorial/key_value.html">Boost key/value flyweights</a></li><li><a href="https://www.boost.org/latest/libs/flyweight/doc/performance.html">Boost performance model</a></li><li><a href="https://www.boost.org/latest/libs/flyweight/doc/examples.html">Boost examples: composite trees, text formatting and memoization</a></li><li><a href="https://www.boost.org/latest/libs/flyweight/doc/reference/index.html">Boost reference and linking dependencies</a></li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a></li><li><a href="https://github.com/rdkit/rdkit/blob/master/Code/ForceField/UFF/Params.cpp">RDKit UFF parameter collection source</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.string.intern?view=net-11.0">Microsoft String.Intern, including AOT caveat</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/communitytoolkit/high-performance/stringpool">Microsoft CommunityToolkit StringPool</a></li><li><a href="https://www.nuget.org/packages/CommunityToolkit.HighPerformance/8.4.2">CommunityToolkit.HighPerformance 8.4.2 package and license</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent.concurrentdictionary-2.getoradd?view=net-11.0">Microsoft ConcurrentDictionary.GetOrAdd contract</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.conditionalweaktable-2.getoradd?view=net-11.0">Microsoft ConditionalWeakTable.GetOrAdd</a></li></ol></section></main><footer>Daily Library Deep Dive · December 21, 2026 · Original experimental examples. External references are optional for reading; all content, diagrams and laboratory code are inline.</footer></body></html>
