@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Boost.Math — A rounded CDF is not a tail probability | December 23, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f7fa;--paper:#fff;--ink:#17283c;--muted:#495c70;--accent:#005b70;--line:#cbd6df;--code:#edf2f6;--hero:#142c40;--heroink:#e8f6fc}
+@media(prefers-color-scheme:dark){:root{--bg:#101923;--paper:#182531;--ink:#e3edf5;--muted:#b9cbd9;--accent:#83d5df;--line:#465767;--code:#101c27}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,sans-serif}a{color:var(--accent);overflow-wrap:anywhere}a:focus-visible{outline:3px solid currentColor;outline-offset:3px}header{background:var(--hero);color:var(--heroink);padding:3.3rem max(1.2rem,calc((100% - 900px)/2));}header p{max-width:70ch}h1{font-size:clamp(2rem,5vw,3.6rem);line-height:1.08;letter-spacing:-.035em;margin:.5rem 0 1rem}h2{font-size:1.7rem;line-height:1.25;letter-spacing:-.02em;margin:2.5rem 0 .8rem}h3{line-height:1.35}main{max-width:950px;margin:auto;padding:1.4rem clamp(1rem,4vw,2rem) 3rem;background:var(--paper)}.eyebrow{font-size:.84rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700}.lead{font-size:1.17rem}.muted,figcaption{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:1rem;margin:1.3rem 0}.stat{border:1px solid var(--line);border-top:3px solid var(--accent);padding:1rem}.stat strong{font-size:1.7rem;display:block;line-height:1.25}.stat span{font-size:.9rem;color:var(--muted)}nav{border-block:1px solid var(--line);padding:1rem 0}nav ol{columns:2;column-gap:2rem;margin:.5rem 0}nav li{break-inside:avoid;margin:.25rem 0}pre{background:var(--code);border:1px solid var(--line);padding:1rem;overflow:auto;font-size:.84rem;line-height:1.5;tab-size:4}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}p code{overflow-wrap:anywhere}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.94rem;font-variant-numeric:tabular-nums}caption{text-align:left;font-weight:600;margin-bottom:.6rem}th,td{padding:.65rem .55rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}thead{background:var(--code)}.note{border-left:4px solid var(--accent);padding:.4rem 1rem;background:var(--code)}.equation{font-family:Georgia,serif;font-size:1.25rem;overflow-wrap:anywhere}.skip{position:absolute;left:-9999px}.skip:focus{left:1rem;top:1rem;background:var(--paper);padding:.7rem;z-index:1}footer{border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem;color:var(--muted);font-size:.9rem}figure{margin:1.2rem 0}svg{width:100%;height:auto;display:block;color:var(--ink)}@media(max-width:580px){nav ol{columns:1}body{font-size:16px}}@media print{body,main,header{background:white;color:black}header{padding:1rem}main{padding:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:black}nav,.skip{display:none}h2,h3{break-after:avoid}}
+</style></head><body><a class="skip" href="#main">Skip to article</a>
+<header><div class="eyebrow">Daily library deep dive / 23 December 2026 / Numerical computing</div><h1>Boost.Math: A rounded CDF is not a tail probability</h1><p class="lead">How a mathematically harmless subtraction can erase a rare event, and why statistical interfaces should preserve the direction of a probability.</p><p>C++20 laboratory · BSL-1.0 · .NET 11 assessment</p></header>
+<main id="main">
+<p>Boost.Math supplies special functions, probability distributions, root-finding tools and numerical utilities. Today the focus is its distribution complement interface: the same mathematical probability can be computed via a numerically different route. This matters when software is deciding whether a low-probability event is negligible, not merely formatting an answer.</p>
+<div class="stats"><div class="stat"><strong>2,080</strong><span>Exact binomial reference cases per build</span></div><div class="stat"><strong>16</strong><span>Positive tails erased by subtraction per build</span></div><div class="stat"><strong>1.07 × 10⁻¹⁶</strong><span>Largest observed direct-tail relative error</span></div><div class="stat"><strong>10⁻³⁰⁰</strong><span>Smallest inverse-normal input tested</span></div></div>
+<nav aria-label="Table of contents"><strong>In this article</strong><ol><li><a href="#library">Library and API</a></li><li><a href="#failure">Why subtraction fails</a></li><li><a href="#lab">Independent oracle and results</a></li><li><a href="#inverse">Inverse tails and underflow</a></li><li><a href="#build">Reproduce the C++20 laboratory</a></li><li><a href="#tradeoffs">Tradeoffs and deployment</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Applications and adoption</a></li><li><a href="#limits">Review and test limitations</a></li><li><a href="#references">Primary references</a></li></ol></nav>
+<section id="library"><h2>1. Library and API</h2><p>The distribution objects hold parameters; free functions compute PDF/PMF, cumulative probabilities and quantiles. The <code>complement</code> adapter communicates which tail the caller requests, without requiring the caller to subtract a rounded probability from one. The toolkit also has incomplete beta/gamma functions, error functions and configurable policies for errors and precision. See the <a href="https://github.com/boostorg/math">official project</a> and <a href="https://www.boost.org/latest/libs/math/doc/html/math_toolkit/dist_ref/nmp.html">distribution interface</a>.</p>
+<pre><code>#include &lt;boost/math/distributions/normal.hpp&gt;
+#include &lt;iostream&gt;
+int main() {
+    boost::math::normal_distribution&lt;double&gt; normal;
+    std::cout &lt;&lt; boost::math::cdf(
+        boost::math::complement(normal, 9.0)) &lt;&lt; '\n';
+    std::cout &lt;&lt; boost::math::quantile(
+        boost::math::complement(normal, 1e-20)) &lt;&lt; '\n';
+}</code></pre><p>This small example uses the same calls exercised in the full compiled laboratory below. For a discrete distribution, the complement of F(k) is P(X &gt; k), not P(X ≥ k). To compute the probability of at least m successes for integer m ≥ 1, evaluate the complement at m−1; handle m=0 and out-of-support thresholds explicitly.</p></section>
+<section id="failure"><h2>2. Why subtraction fails</h2>
+<p>Let X count heads in 64 independent fair coin tosses. The probability of 64 heads is precisely 2<sup>−64</sup>, approximately 5.4210 × 10<sup>−20</sup>. The lower cumulative probability at 63 is 1−2<sup>−64</sup>. In binary64, the predecessor of one is 1−2<sup>−53</sup>. Under round-to-nearest, the midpoint is 1−2<sup>−54</sup>. The exact CDF is closer to one and rounds to one; the subsequent subtraction returns zero.</p>
+<figure><svg viewBox="0 0 650 175" role="img" aria-labelledby="numbertitle numberdesc"><title id="numbertitle">Rounding near one</title><desc id="numberdesc">The exact cumulative value 1 minus 2 to the minus 64 lies in the region rounded to one, beyond the midpoint between one and the previous representable double. Positions are schematic.</desc><rect x="320" y="32" width="260" height="55" fill="#369fa8" opacity=".17"/><path d="M55 85 H600 M70 70 V100 M325 68 V102 M580 70 V100" stroke="currentColor" stroke-width="2" fill="none"/><path d="M556 45 V83" stroke="#cc7722" stroke-width="3"/><text x="70" y="123" text-anchor="middle" font-size="14" fill="currentColor">1−2⁻⁵³</text><text x="325" y="123" text-anchor="middle" font-size="14" fill="currentColor">1−2⁻⁵⁴</text><text x="580" y="123" text-anchor="middle" font-size="14" fill="currentColor">1</text><text x="555" y="28" text-anchor="end" font-size="14" fill="currentColor">Exact CDF: 1−2⁻⁶⁴</text><text x="450" y="157" text-anchor="middle" font-size="14" fill="currentColor">Rounds to one</text></svg><figcaption>Not to scale. The information has already been lost before the subtraction. The subtraction itself may be exact.</figcaption></figure>
+<p class="note"><strong>Engineering rule:</strong> compute a small upper-tail probability directly. Do not infer that an event is impossible simply because a rounded lower CDF equals one.</p>
+<p>Likewise, do not compute an upper quantile by first converting a tiny survival probability to a lower-tail probability. A value like 1−10<sup>−20</sup> cannot be distinguished from one in binary64.</p></section>
+<section id="lab"><h2>3. Independent oracle and results</h2>
+<p>For each n=1 through 64, and each k=0 through n−1, compare two Boost.Math routes with an exact dyadic probability. The oracle uses Pascal's triangle, integer addition and power-of-two scaling, not an incomplete-beta implementation.</p>
+<p class="equation">P(X &gt; k) = 2<sup>−n</sup> ∑<sub>j=k+1</sub><sup>n</sup> C(n,j)</p>
+<p>All individual coefficients fit in uint64_t; even at n=64 the sum excludes C(64,0), so its maximum is 2<sup>64</sup>−1. The test requires at least 64 significand bits in long double, making integer conversion and scaling exact in this domain. Relative error is then measured in long-double arithmetic (the final error metric itself is rounded). The CDF input uses integer thresholds and exactly representable p=0.5. There are ∑n = 2,080 cases, not random samples.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Binomial test results"><table><caption>Both Release and UBSan Debug produced identical reported metrics</caption><thead><tr><th scope="col">Metric</th><th scope="col">Direct complement</th><th scope="col">1 − CDF</th></tr></thead><tbody><tr><th scope="row">Positive reference tails</th><td>2,080</td><td>2,080</td></tr><tr><th scope="row">Returned zero</th><td>0</td><td>16</td></tr><tr><th scope="row">Relative error &gt; 10⁻⁶</th><td>0</td><td>63</td></tr><tr><th scope="row">Maximum relative error</th><td>1.0681965570990081e−16</td><td>1 (100%)</td></tr><tr><th scope="row">n=64, k=63</th><td>5.4210108624275222e−20</td><td>0</td></tr></tbody></table></div>
+<p>Every direct tail passed the explicit positivity, range and relative-error bound (10⁻¹³). The negative-control counts are measurements, not estimated failure rates for general distributions. This is not a proof that Boost.Math is correctly rounded.</p></section>
+<section id="inverse"><h2>4. Inverse tails and underflow</h2><p>The following values are observed standard-normal outputs, not independent high-precision reference measurements. They illustrate the transition from cancellation to representational limits.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Normal tail results"><table><caption>Standard normal upper-tail probe</caption><thead><tr><th scope="col">z</th><th scope="col">Direct complement</th><th scope="col">1 − CDF</th></tr></thead><tbody>
+<tr><th scope="row">5</th><td>2.8665157187919455e−7</td><td>2.8665157192353519e−7</td></tr><tr><th scope="row">8</th><td>6.2209605742718204e−16</td><td>6.6613381477509392e−16</td></tr><tr><th scope="row">9</th><td>1.1285884059538422e−19</td><td>0</td></tr><tr><th scope="row">12</th><td>1.7764821120777016e−33</td><td>0</td></tr><tr><th scope="row">20</th><td>2.7536241186063314e−89</td><td>0</td></tr><tr><th scope="row">38</th><td>2.8854283510039645e−316</td><td>0</td></tr><tr><th scope="row">40</th><td>0</td><td>0</td></tr>
+</tbody></table></div><p>At z=38 the direct result is subnormal. At z=40 even the direct route returns zero: the true normal tail is smaller than the smallest positive binary64 value. A log-tail interface is a separate requirement, not automatically supplied by this API. Computing log(cdf(complement(...))) after underflow cannot recover the lost magnitude. An independently validated log-domain algorithm or higher-precision backend is needed.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Inverse normal round-trip"><table><caption>Inverse survival quantiles and forward round-trip error</caption><thead><tr><th scope="col">Requested upper p</th><th scope="col">Returned z</th><th scope="col">|back/p − 1|</th><th scope="col">1 − p rounded to 1?</th></tr></thead><tbody><tr><th scope="row">1e−8</th><td>5.6120012441747891</td><td>1.11e−15</td><td>No</td></tr><tr><th scope="row">1e−16</th><td>8.2220822161304365</td><td>2.00e−15</td><td>No</td></tr><tr><th scope="row">1e−20</th><td>9.2623400897984087</td><td>2.55e−15</td><td>Yes</td></tr><tr><th scope="row">1e−100</th><td>21.273453560965326</td><td>3.77e−15</td><td>Yes</td></tr><tr><th scope="row">1e−300</th><td>37.047096299361201</td><td>7.77e−14</td><td>Yes</td></tr></tbody></table></div><p>All five inverse results were finite and met the 10⁻¹² round-trip relative-error threshold. Forward and inverse methods share library implementation assumptions; mutual agreement is not independent absolute quantile validation. For demanding use, compare with MPFR or an independently integrated reference and verify monotonicity, domain edges and underflow behavior.</p></section>
+<section id="build"><h2>5. Reproduce the C++20 laboratory</h2><p>Save the following as <code>main.cpp</code>. The program uses explicit exceptions rather than assert, so release mode does not silently disable checks.</p><pre tabindex="0"><code>#include &lt;boost/math/distributions/binomial.hpp&gt;
+#include &lt;boost/math/distributions/normal.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;array&gt;
+#include &lt;algorithm&gt;
+#include &lt;cmath&gt;
+#include &lt;cstdint&gt;
+#include &lt;iomanip&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;limits&gt;
+
+namespace bm = boost::math;
+void require(bool ok) { if (!ok) throw std::runtime_error("check failed"); }
+int main() {
+    static_assert(std::numeric_limits&lt;double&gt;::is_iec559 &amp;&amp;
+                  std::numeric_limits&lt;double&gt;::digits == 53);
+    static_assert(std::numeric_limits&lt;long double&gt;::digits &gt;= 64);
+    std::array&lt;std::uint64_t,65&gt; row{};
+    row[0] = 1;
+    unsigned cases=0, zeros=0, inaccurate=0;
+    double direct_max=0, naive_max=0;
+    for (unsigned n=1;n&lt;=64;++n) {
+        for (unsigned j=n;j&gt;0;--j) row[j]+=row[j-1];
+        const bm::binomial_distribution&lt;double&gt; d(n,0.5);
+        std::uint64_t numerator=0;
+        for (unsigned j=n;j&gt;0;--j) {
+            numerator+=row[j]; // sum excludes coefficient C(n,0)
+            const auto exact=std::ldexp(static_cast&lt;long double&gt;(numerator),-static_cast&lt;int&gt;(n));
+            const double direct=bm::cdf(bm::complement(d,j-1));
+            const double naive=1-bm::cdf(d,j-1);
+            const auto err=[exact](double x){return static_cast&lt;double&gt;(std::abs((x-exact)/exact));};
+            direct_max=std::max(direct_max,err(direct));
+            naive_max=std::max(naive_max,err(naive));
+            require(direct&gt;0 &amp;&amp; direct&lt;=1 &amp;&amp; err(direct)&lt;1e-13);
+            zeros+=naive==0;
+            inaccurate+=err(naive)&gt;1e-6;
+            ++cases;
+        }
+    }
+    require(cases==2080 &amp;&amp; zeros&gt;0);
+    std::cout&lt;&lt;std::setprecision(17)&lt;&lt;"Boost "&lt;&lt;BOOST_LIB_VERSION&lt;&lt;"\n"
+             &lt;&lt;"cases="&lt;&lt;cases&lt;&lt;" naive_zero="&lt;&lt;zeros&lt;&lt;" naive_rel_gt_1e-6="&lt;&lt;inaccurate
+             &lt;&lt;" direct_max_rel="&lt;&lt;direct_max&lt;&lt;" naive_max_rel="&lt;&lt;naive_max&lt;&lt;'\n';
+    const bm::binomial_distribution&lt;double&gt; b(64,0.5);
+    std::cout&lt;&lt;"binomial n=64,k=63 direct="&lt;&lt;bm::cdf(bm::complement(b,63))
+             &lt;&lt;" naive="&lt;&lt;1-bm::cdf(b,63)&lt;&lt;'\n';
+    const bm::normal_distribution&lt;double&gt; normal;
+    for(double z : {5.,8.,9.,12.,20.,38.,40.}) {
+        std::cout&lt;&lt;"z="&lt;&lt;z&lt;&lt;" direct="&lt;&lt;bm::cdf(bm::complement(normal,z))
+                 &lt;&lt;" naive="&lt;&lt;1-bm::cdf(normal,z)&lt;&lt;'\n';
+    }
+    for(double p : {1e-8,1e-16,1e-20,1e-100,1e-300}) {
+        double z=bm::quantile(bm::complement(normal,p));
+        double back=bm::cdf(bm::complement(normal,z));
+        require(std::isfinite(z) &amp;&amp; std::abs(back/p-1)&lt;1e-12);
+        std::cout&lt;&lt;"p="&lt;&lt;p&lt;&lt;" z="&lt;&lt;z&lt;&lt;" roundtrip_rel="&lt;&lt;std::abs(back/p-1)
+                 &lt;&lt;" lower_input="&lt;&lt;1-p&lt;&lt;'\n';
+    }
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(tail_lab LANGUAGES CXX)
+find_package(Boost CONFIG REQUIRED)
+add_executable(tail_lab main.cpp)
+target_compile_features(tail_lab PRIVATE cxx_std_20)
+target_link_libraries(tail_lab PRIVATE Boost::headers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(tail_lab PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-fast-math -ffp-contract=off)
+endif()
+include(CTest)
+add_test(NAME tail_lab COMMAND tail_lab)</code></pre><p>Install a Boost distribution with its CMake package configuration (tested with 1.83), CMake, Ninja and a suitable C++ compiler. The selected algorithms are header-based; no separate Boost.Math library link was necessary here.</p><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release --output-on-failure
+./release/tail_lab
+
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all"
+cmake --build debug
+ctest --test-dir debug --output-on-failure
+./debug/tail_lab</code></pre>
+<p>Tested: x86-64 Linux, GCC 14.2, CMake 3.31.6, Ninja 1.12.1, Boost 1.83. Both CTest runs passed 1/1, with warnings as errors, fast-math disabled and floating-point contraction disabled. 4,160 independent exact-reference cases and ten inverse round trips in total across two builds. The code intentionally requires extended precision long double; MSVC commonly aliases long double to double, so an independent integer/rational oracle would be needed there.</p></section>
+<section id="tradeoffs"><h2>6. Tradeoffs and deployment</h2><p>Boost.Math is attractive for advanced statistical functions and flexible precision/error policies; it is not an end-to-end probability model, a statistical proof, or a certified real-time library. Header-only integration reduces binary dependency management but may increase compile time. Error policy, iteration budgets and floating-point environment need qualification. Inverse functions can have input-dependent execution time. Default error policies can throw, and this test did not investigate invalid inputs.</p><p>License: <a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License 1.0</a>, permissive for commercial use and modification; retain required notices when redistributing source or source derivatives. Audit individual third-party contributions and dependencies if extracting code. The experiment does not establish bounded heap use, execution time, correct rounding or cross-platform reproducibility.</p></section>
+<section id="dotnet"><h2>7. Should this be ported to .NET 11?</h2><p><strong>Recommendation: use existing solutions; adapt concepts rather than porting the toolkit.</strong> There is already a mature managed numerical library and even a prior Boost-derived special-functions project. No blanket ecosystem gap is established.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Managed ecosystem comparison"><table><thead><tr><th scope="col">Option</th><th scope="col">Verified capabilities and maturity</th><th scope="col">Decision</th></tr></thead><tbody><tr><th scope="row"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.math?view=net-11.0">System.Math / .NET 11</a></th><td>Exp, Log, ScaleB, BitIncrement/BitDecrement, Sqrt. The inspected API list does not expose Erfc or a distribution toolkit.</td><td>Use as implementation primitives.</td></tr><tr><th scope="row"><a href="https://www.nuget.org/packages/MathNet.Numerics/">MathNet.Numerics 5.0.0</a></th><td>MIT; stable package with broad statistical functions. Erfc and ErfcInv documented. 6.0.0-beta2 also listed on publisher profile. Normal CDF implementation uses Erfc.</td><td>First evaluation candidate; qualify tail accuracy per distribution.</td></tr><tr><th scope="row"><a href="https://www.nuget.org/packages/MathXK">MathXK 0.6.0-alpha</a></th><td>Boost.Math-based special functions, .NET Standard 2.0, no dependencies listed; latest listed release August 16, 2017. NuGet links to Boost license.</td><td>Prior port/adaptation evidence, not demonstrated equivalent to modern Boost.Math. Audit and test before adoption.</td></tr><tr><th scope="row">Native Boost adapter</th><td>Build a C ABI shim with explicit status returns, then source-generated P/Invoke via LibraryImport. Boost license applies to derivative source.</td><td>Useful when exact backend behavior or missing functions justify native deployment.</td></tr></tbody></table></div>
+<h3>Managed example: preserve tail direction</h3><pre tabindex="0"><code>using MathNet.Numerics;
+using MathNet.Numerics.Distributions;
+
+double z = 9.0;
+double upper = 0.5 * SpecialFunctions.Erfc(z / Math.Sqrt(2));
+double naive = 1 - Normal.CDF(0, 1, z);
+
+double p = 1e-20;
+double q = Math.Sqrt(2) * SpecialFunctions.ErfcInv(2*p);
+Console.WriteLine($"{upper:G17} {naive:G17} {q:G17}");</code></pre><p>Illustrative, uncompiled C# using documented APIs. The formulas are for a standard normal; arbitrary location and scale need validation and careful standardization. A symmetric lower-tail normal CDF evaluated at −z is another direct formulation. Do not assume Math.NET matches today's Boost results. For binomial tails, evaluate direct incomplete-beta or another supported tail algorithm rather than assuming normal approximation is acceptable. Compare exact dyadic references and independently generated high-precision fixtures, including integer-threshold semantics.</p>
+<h3>Engineering opportunity</h3><p>A small typed interface could separate <code>LowerTailProbability</code>, <code>UpperTailProbability</code>, <code>LogProbability</code>, discrete inclusive/exclusive thresholds, and <code>Quantile</code>. Validate parameters, distinguish exact zero (support boundary) from numerical underflow, and make error and precision contracts explicit. A readonly record struct wrapping a validated value would be one way to stop accidentally passing a survival probability to a lower-tail quantile. A backend may need richer status information; a returned zero alone is insufficient to classify it.</p>
+<p>Proposed estimates for one engineer: 1–3 days to evaluate existing packages on this corpus; 1–3 weeks for a typed adapter and differential tests; 3–6 weeks for a cross-platform native shim if needed; several months or longer for a broad replacement, not recommended. These are planning estimates, not measured effort.</p><p>Native AOT: direct static managed calls are promising, but inspect the full reachable dependency graph and run <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code> and the equivalent Windows build. Package target compatibility is not evidence of AOT compatibility. A native shim needs platform-specific binaries, exception containment and ABI tests. No .NET SDK was present, so there was no restore, compilation, runtime or AOT test. Licensing: MIT for Math.NET, BSL for Boost and the license linked by MathXK's package; confirm source notices before incorporating any ported code.</p></section>
+<section id="applications"><h2>8. Applications and adoption</h2><p><strong>Documented actual integration:</strong> SciPy's official <a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binom.html">binomial distribution documentation</a> explicitly identifies Boost.Math as its backend for PMF, CDF, survival and quantile calculations. This confirms library integration, not any particular mission or production certification.</p><div class="scroll" tabindex="0" role="region" aria-label="Proposed engineering applications"><table><thead><tr><th scope="col">Domain</th><th scope="col">Proposed application</th></tr></thead><tbody><tr><th scope="row">Spacecraft reliability</th><td>Independent-event screening and binomial reliability checks; common-cause failure and model validity require separate analysis.</td></tr><tr><th scope="row">RegForge</th><td>Tail probabilities for calibrated residual models, with explicitly validated distribution assumptions.</td></tr><tr><th scope="row">VeloSim</th><td>Reference CDF and quantile calculations for deterministic statistical test vectors. Do not equate identical seed with identical cross-platform distribution algorithms.</td></tr><tr><th scope="row">RISCue RTOS</th><td>Host-side deadline exceedance analysis or offline threshold generation. Target execution requires memory and WCET qualification.</td></tr><tr><th scope="row">State machines</th><td>Typed threshold guards and explicit behavior for uncertain or underflowed tail estimates.</td></tr><tr><th scope="row">Strongly typed .NET</th><td>Disjoint types for lower/upper/log probabilities and explicit conversion policy.</td></tr></tbody></table></div><p>All named engineering applications above are proposals; their repositories were not inspected or modified. Accurate tail arithmetic cannot compensate for an invalid independence or distribution assumption.</p></section>
+<section id="limits"><h2>9. Review and test limitations</h2><p>Reviewed the DeepDives directory on December 23, including the prior ETL entries and previous numerical topics; no dedicated Boost.Math article was listed. The initially considered Boost.Graph was excluded because it appeared on December 5. The C++ source was compiled and executed in both configurations. The small API snippet and the C# snippet were not separately compiled. Exact binomial oracle coverage is limited to n≤64 and p=0.5. Normal results are illustrative and the inverse round-trip test is not independent. No latest Boost version, arbitrary p, integer boundary handling, error policies, log-tail algorithm, independent normal oracle, fuzzing, ASan, cross-platform execution, allocation tracing, benchmarks, WCET, formal proof, or independent human technical review. HTML uses semantic headings, captions, keyboard-focusable overflow regions and dark/print styles; browser accessibility and rendering were not audited. Deployment and Windows sync are reported separately.</p></section>
+<section id="references"><h2>10. Primary references</h2><ol>
+<li><a href="https://github.com/boostorg/math">Boost.Math official source and overview</a></li>
+<li><a href="https://www.boost.org/latest/libs/math/doc/html/math_toolkit/dist_ref/nmp.html">Boost distribution properties and complemented CDF</a></li>
+<li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License</a></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binom.html">SciPy binomial implementation documentation</a></li>
+<li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.math?view=net-11.0">Microsoft .NET 11 Math API</a></li>
+<li><a href="https://numerics.mathdotnet.com/api/MathNet.Numerics/SpecialFunctions.htm">Math.NET special functions API</a></li>
+<li><a href="https://github.com/mathnet/mathnet-numerics/blob/master/src/Numerics/Distributions/Normal.cs">Math.NET normal distribution source</a></li>
+<li><a href="https://www.nuget.org/packages/MathNet.Numerics/">Math.NET NuGet package</a></li>
+<li><a href="https://www.nuget.org/profiles/mathnet">Math.NET publisher listing</a></li>
+<li><a href="https://www.nuget.org/packages/MathXK">MathXK NuGet listing and license link</a></li>
+<li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment guidance</a></li>
+</ol><p class="muted">Sources consulted December 23, 2026. Package availability and upstream behavior can change.</p></section>
+<footer><strong>Takeaway:</strong> A cumulative distribution, a complementary probability, a log probability and an inverse quantile are different numerical contracts. Preserve the requested representation throughout the calculation. · Daily Library Deep Dive · December 23, 2026</footer>
+</main></body></html>
