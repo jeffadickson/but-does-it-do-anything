@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Xerces-C++ — A default value is not explicit intent | December 26, 2026</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f8;--paper:#fff;--ink:#182c3d;--muted:#465d70;--rule:#c6d4df;--accent:#075c68;--soft:#e4f2f3;--code:#edf2f6;--warn:#774218}
+@media(prefers-color-scheme:dark){:root{--bg:#101921;--paper:#17242f;--ink:#e5edf4;--muted:#b7c9d7;--rule:#405565;--accent:#8ddce0;--soft:#203c45;--code:#101c25;--warn:#f0ba84}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 system-ui,sans-serif}main,header,footer{max-width:1000px;margin:auto;padding:clamp(18px,4vw,42px)}header{padding-bottom:18px}main{padding-top:0}h1{font-size:clamp(2.2rem,5vw,3.7rem);line-height:1.05;letter-spacing:-.035em;margin:.45em 0}h2{font-size:clamp(1.45rem,3vw,2rem);line-height:1.2;margin-top:1.9em;border-top:1px solid var(--rule);padding-top:1em}h3{line-height:1.3;margin-top:1.5em}p{max-width:80ch}a{color:var(--accent);text-underline-offset:.18em;overflow-wrap:anywhere}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.eyebrow{font-size:.8rem;font-weight:750;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}.lead{font-size:1.2rem;color:var(--muted)}.meta{color:var(--muted);font-size:.94rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}.tile,nav,.panel{border:1px solid var(--rule);border-radius:12px;background:var(--paper);padding:16px}.tile strong{display:block;font-size:1.85rem;line-height:1.15;color:var(--accent)}.tile span{font-size:.9rem;color:var(--muted)}nav{margin:26px 0}nav ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:6px 24px;padding-left:1.5em}pre{background:var(--code);border:1px solid var(--rule);border-radius:8px;padding:16px;overflow:auto;font: .85rem/1.6 ui-monospace,Consolas,monospace;tab-size:4}code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}pre code{font-size:inherit}.table{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:.95rem}caption{text-align:left;color:var(--muted);padding:8px 0}th,td{padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}thead{background:var(--soft)}.callout{border-left:4px solid var(--accent);padding:10px 18px;background:var(--soft);margin:20px 0}.warning{border-left:4px solid var(--warn);padding:10px 18px;margin:20px 0;background:var(--paper)}.flow{display:grid;grid-template-columns:1fr 1fr;gap:10px}.flow .panel{display:flex;flex-direction:column;gap:8px}.bar{height:22px;background:var(--rule);border-radius:4px;overflow:hidden;display:flex}.bar span{background:var(--accent);width:50%}footer{border-top:1px solid var(--rule);color:var(--muted)}.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:var(--paper);padding:8px;z-index:2}@media(max-width:550px){.flow{grid-template-columns:1fr}th,td{padding:8px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{body{background:white;color:black}header,main,footer{max-width:none;padding:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:black}h2{break-after:avoid}.tile,table{break-inside:avoid}.skip{display:none}}
+</style></head><body><a class="skip" href="#content">Skip to article</a>
+<header><div class="eyebrow">Daily library deep dive · 26 December 2026</div><h1>Xerces-C++<br>A default value is not explicit intent</h1><p class="lead">A validating XML parser can silently supply a perfectly legitimate value that was never present in the original document. A subsequent serialization can turn that inherited value into an apparently explicit decision.</p><p class="meta">C++20 laboratory · Configuration engineering · Apache License 2.0 · Tested Xerces 3.2.4; upstream site advertises 3.3.0</p>
+<div class="grid"><div class="tile"><strong>256</strong><span>original documents, every eight-bit presence mask</span></div><div class="tile"><strong>512</strong><span>serialization round trips per build</span></div><div class="tile"><strong>255/256</strong><span>presence masks changed by materializing defaults</span></div><div class="tile"><strong>2,048</strong><span>attribute mutation cycles per build</span></div></div></header>
+<main id="content"><nav aria-label="Table of contents"><strong>Contents</strong><ol><li><a href="#why">Why Xerces-C++?</a></li><li><a href="#contract">Value versus provenance</a></li><li><a href="#experiment">Exhaustive experiment</a></li><li><a href="#lab">Reproduce the C++20 laboratory</a></li><li><a href="#engineering">Tradeoffs and engineering architecture</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#applications">Adoption and proposed applications</a></li><li><a href="#limits">Qualification boundaries</a></li><li><a href="#sources">Primary references</a></li></ol></nav>
+<section id="why"><h2>01 / Why Xerces-C++?</h2><p>Xerces provides native XML parsing, DTD and XML Schema validation, DOM trees for random access and editing, SAX/SAX2 callbacks for streaming, and DOM Load/Save serialization. It remains useful when an existing engineering data contract uses XML schemas: instrument configuration, GML maps, test procedure definitions, and model interchange. DOM is convenient for editing; SAX is a more natural starting point for large streams. Neither API inherently provides bounded memory or deterministic execution time.</p><p>The official project page identifies version 3.3.0 and explicitly warns of a shortage of active maintainers. This matters more than the age of the API: a legacy format parser may be a substantial security and maintenance dependency. The experiment uses the installed Debian 3.2.4 package, not the latest release or a production recommendation. <a href="#ref1">[1]</a></p><p>There were 67 existing DeepDives entries were returned before this article, including the October 24 ETL file. No filename indicated a prior Xerces-C++ investigation. A dedicated XML validation study is a different domain from the recent Boost numerical and transport articles.</p></section>
+<section id="contract"><h2>02 / Value versus provenance</h2><p>Consider a configuration attribute with a default declared in an internal DTD. XML defines how a processor supplies omitted default attributes. <a href="#ref2">[2]</a> A consumer using only the effective value cannot distinguish an explicit operator choice from a grammar-derived fallback.</p><pre tabindex="0"><code>&lt;!DOCTYPE config [
+  &lt;!ELEMENT config EMPTY&gt;
+  &lt;!ATTLIST config mode CDATA "safe"&gt;
+]&gt;
+&lt;config/&gt;</code></pre>
+<div class="flow"><div class="panel"><strong>Document A — inherited</strong><code>&lt;config/&gt;</code><span>Effective mode: safe</span><span>getSpecified(): false</span></div><div class="panel"><strong>Document B — explicit</strong><code>&lt;config mode="safe"/&gt;</code><span>Effective mode: safe</span><span>getSpecified(): true</span></div></div><p>Both are valid with the same DTD, but a requirement that an operator explicitly select a mode must not treat them as interchangeable. Also, an ordinary default is not a constraint that the value must equal the default: a CDATA attribute with a non-fixed default may be explicitly set to a different string. Use schema constraints and application authorization separately.</p><p>DOMAttr::getSpecified distinguishes defaults from attributes set explicitly or assigned through the DOM API. It does not prove that a human or authorized sender supplied the value: a program can set it as well. Read this bit at the ingestion boundary and retain it alongside stronger provenance. <a href="#ref3">[3]</a></p><h3>Serialization can erase the distinction</h3><p>DOMLSSerializer supports a discard-default-content setting. With it enabled, default attributes can be left out; with it disabled, they are written as normal attributes. In today's DTD-backed experiment the serialized document includes the DTD, and reparsing the full materialized output marks every attribute as specified. <a href="#ref4">[4]</a></p><div class="callout"><strong>Design rule:</strong> capture source presence before mutation or value-only serialization. A normalized document is not an audit record of its original intent.</div></section>
+<section id="experiment"><h2>03 / Exhaustive experiment</h2><p>Eight independent CDATA attributes each have the default string "safe". Generate all 2<sup>8</sup> masks, where a set bit means the original XML explicitly contains the corresponding attribute. Every document has exactly the same eight effective strings. The generating mask is an independent oracle for presence: it is not calculated from Xerces.</p><div class="table"><table><caption>Representative masks, in the order a7…a0</caption><thead><tr><th scope="col">Input mask</th><th scope="col">Effective values</th><th scope="col">Discard defaults</th><th scope="col">Materialize defaults</th></tr></thead><tbody><tr><td>00000000</td><td>8 × safe</td><td>00000000</td><td>11111111</td></tr><tr><td>00000001</td><td>8 × safe</td><td>00000001</td><td>11111111</td></tr><tr><td>10101010</td><td>8 × safe</td><td>10101010</td><td>11111111</td></tr><tr><td>11111111</td><td>8 × safe</td><td>11111111</td><td>11111111</td></tr></tbody></table></div><p>There are 2,048 original field instances, of which 1,024 are inherited and 1,024 explicit. For every individual bit, half the 256 masks contain it. Materialization collapses 256 distinct masks into one. This is information loss in the chosen projection, not a parser defect.</p><div class="panel"><div class="bar" role="img" aria-label="1,024 of 2,048 original fields are inherited, 50 percent"><span></span></div><p>Original fields: 1,024 inherited / 1,024 explicit (50% each). After retaining all default attributes in output: 2,048 of 2,048 appear explicit when reparsed.</p></div><h3>Same-value mutation is also observable</h3><p>Setting a defaulted attribute to its existing effective string changes the specified flag to true. Removing a DTD-defaulted attribute restores the default and clears that flag. The lab sets, removes, and restores every bit in every mask while checking the entire eight-field vector after each operation.</p>
+<div class="table"><table><caption>Observed results, independently repeated in Release and UBSan Debug</caption><thead><tr><th scope="col">Check</th><th scope="col">Per build</th></tr></thead><tbody><tr><td>Original masks checked</td><td>256 / 256</td></tr><tr><td>Discard-mode round trips preserving mask</td><td>256 / 256</td></tr><tr><td>Keep-mode round trips producing mask 255</td><td>256 / 256</td></tr><tr><td>Original default fields converted to specified</td><td>1,024</td></tr><tr><td>Documents with changed presence</td><td>255</td></tr><tr><td>Mutation cycles</td><td>2,048 / 2,048</td></tr><tr><td>Mutation-stage mask comparisons</td><td>6,144 / 6,144</td></tr><tr><td>Default-to-explicit mutations</td><td>1,024</td></tr><tr><td>CTest</td><td>1/1 passed in each configuration</td></tr></tbody></table></div><p>Across builds: 1,024 serialized round trips and 4,096 mutation cycles. The test does not sample arbitrary XML documents, measure typical failure frequency, or establish XML Schema default behavior experimentally. The test's validation is ordinary DTD validation of trusted generated ASCII input.</p></section>
+<section id="lab"><h2>04 / Reproduce the C++20 laboratory</h2><p>Save the following as main.cpp and CMakeLists.txt. It uses real installed Xerces headers and shared library. Checks remain enabled in Release (no assert dependency). The parser owns its DOM, the writer and transcoded strings are released by RAII, and the platform runtime outlives those objects. The C++ UTF-16 literals assume the installed XMLCh type is compatible with char16_t; on a different build use a suitable Xerces transcoding helper.</p><p class="warning"><strong>Trusted fixture only.</strong> This example enables DTD validation and must not be exposed to arbitrary documents. It intentionally does not configure a complete external resource policy. The setLoadExternalDTD(false) switch is ignored in Val_Always and Val_Auto according to the API; an initial version of the lab included it, and it was removed before both final builds were rerun. <a href="#ref5">[5]</a></p><h3>main.cpp — compiled and tested</h3><pre tabindex="0"><code>#include &lt;xercesc/dom/DOM.hpp&gt;
+#include &lt;xercesc/framework/MemBufInputSource.hpp&gt;
+#include &lt;xercesc/parsers/XercesDOMParser.hpp&gt;
+#include &lt;xercesc/util/PlatformUtils.hpp&gt;
+#include &lt;xercesc/util/XMLString.hpp&gt;
+#include &lt;xercesc/util/XMLUni.hpp&gt;
+#include &lt;xercesc/util/XercesVersion.hpp&gt;
+#include &lt;array&gt;
+#include &lt;bit&gt;
+#include &lt;iostream&gt;
+#include &lt;memory&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+using namespace xercesc;
+void check(bool ok) { if (!ok) throw std::runtime_error("invariant failed"); }
+struct Platform { Platform(){ XMLPlatformUtils::Initialize(); }
+    ~Platform(){ XMLPlatformUtils::Terminate(); } };
+struct FreeXml { void operator()(XMLCh* p) const { XMLString::release(&amp;p); } };
+struct FreeChar { void operator()(char* p) const { XMLString::release(&amp;p); } };
+struct FreeWriter { void operator()(DOMLSSerializer* p) const { p-&gt;release(); } };
+using Writer = std::unique_ptr&lt;DOMLSSerializer, FreeWriter&gt;;
+constexpr std::array&lt;const XMLCh*,8&gt; names{
+    u"a0",u"a1",u"a2",u"a3",u"a4",u"a5",u"a6",u"a7"};
+
+std::string fixture(unsigned mask) {
+    std::string s="&lt;!DOCTYPE config [&lt;!ELEMENT config EMPTY&gt;";
+    for (unsigned i=0;i&lt;8;++i)
+        s += "&lt;!ATTLIST config a"+std::to_string(i)+" CDATA 'safe'&gt;";
+    s += "]&gt;&lt;config";
+    for (unsigned i=0;i&lt;8;++i)
+        if (mask &amp; (1u&lt;&lt;i)) s += " a"+std::to_string(i)+"='safe'";
+    return s+"/&gt;";
+}
+void parse(XercesDOMParser&amp; p,const std::string&amp; s) {
+    p.setValidationScheme(XercesDOMParser::Val_Always);
+    MemBufInputSource in(reinterpret_cast&lt;const XMLByte*&gt;(s.data()),s.size(),"fixture",false);
+    p.parse(in);
+    check(p.getErrorCount()==0 &amp;&amp; p.getDocument()!=nullptr);
+}
+unsigned inspect(DOMElement* e) {
+    unsigned mask=0;
+    for (unsigned i=0;i&lt;8;++i) {
+        auto* a=e-&gt;getAttributeNode(names[i]);
+        check(a &amp;&amp; XMLString::equals(a-&gt;getValue(),u"safe"));
+        if (a-&gt;getSpecified()) mask |= 1u&lt;&lt;i;
+    }
+    return mask;
+}
+std::string serialize(DOMLSSerializer&amp; w,DOMDocument* doc,bool discard) {
+    w.getDomConfig()-&gt;setParameter(XMLUni::fgDOMWRTDiscardDefaultContent,discard);
+    std::unique_ptr&lt;XMLCh,FreeXml&gt; wide(w.writeToString(doc));
+    check(bool(wide));
+    std::unique_ptr&lt;char,FreeChar&gt; narrow(XMLString::transcode(wide.get()));
+    check(bool(narrow));
+    return narrow.get(); // test corpus is ASCII only
+}
+int main() {
+    Platform platform;
+    auto* impl=dynamic_cast&lt;DOMImplementationLS*&gt;(DOMImplementationRegistry::getDOMImplementation(u"LS"));
+    check(impl!=nullptr);
+    Writer w(impl-&gt;createLSSerializer());
+    unsigned materialized=0, changed=0, omitted=0;
+    for (unsigned mask=0;mask&lt;256;++mask) {
+        XercesDOMParser p;
+        parse(p,fixture(mask));
+        auto* doc=p.getDocument();
+        auto* e=doc-&gt;getDocumentElement();
+        check(inspect(e)==mask);
+        for(bool discard : {true,false}) {
+            XercesDOMParser q;
+            parse(q,serialize(*w,doc,discard));
+            check(inspect(q.getDocument()-&gt;getDocumentElement())==(discard?mask:255u));
+        }
+        materialized += 8u-std::popcount(mask);
+        if(mask!=255u) ++changed;
+        for(unsigned i=0;i&lt;8;++i) {
+            unsigned bit=1u&lt;&lt;i;
+            e-&gt;setAttribute(names[i],u"safe");
+            check(inspect(e)==(mask|bit));
+            e-&gt;removeAttribute(names[i]);
+            check(inspect(e)==(mask&amp;~bit));
+            if(mask&amp;bit) e-&gt;setAttribute(names[i],u"safe");
+            else ++omitted;
+            check(inspect(e)==mask);
+        }
+    }
+    std::cout &lt;&lt; "Xerces " &lt;&lt; XERCES_FULLVERSIONDOT &lt;&lt; "\n"
+        &lt;&lt; "documents=256 roundtrips=512 mutation_cycles=2048\n"
+        &lt;&lt; "materialized_defaults=" &lt;&lt; materialized &lt;&lt; " changed_documents=" &lt;&lt; changed
+        &lt;&lt; " default_mutations=" &lt;&lt; omitted &lt;&lt; '\n';
+}</code></pre><h3>CMakeLists.txt — compiled and tested</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(xerces_provenance LANGUAGES CXX)
+find_package(XercesC REQUIRED)
+add_executable(probe main.cpp)
+target_compile_features(probe PRIVATE cxx_std_20)
+target_link_libraries(probe PRIVATE XercesC::XercesC)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(probe PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+option(SANITIZE "Instrument harness with UBSan" OFF)
+if(SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(probe PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
+  target_link_options(probe PRIVATE -fsanitize=undefined)
+endif()
+enable_testing()
+add_test(NAME provenance COMMAND probe)</code></pre><p>CMake's FindXercesC module provides the imported target XercesC::XercesC. <a href="#ref7">[7]</a> On Debian-like systems obtain CMake, Ninja, a C++ compiler and the Xerces development package through your approved package source. Pin and review the production dependency version separately.</p><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+
+cmake -S . -B debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON
+cmake --build debug
+ctest --test-dir debug -V</code></pre><h3>Observed output (both builds)</h3><pre tabindex="0"><code>Xerces 3.2.4
+documents=256 roundtrips=512 mutation_cycles=2048
+materialized_defaults=1024 changed_documents=255 default_mutations=1024
+1/1 Test #1: provenance ... Passed
+100% tests passed, 0 tests failed out of 1</code></pre><p>GCC 14.2.0; x86-64 Linux; CMake 3.31.6; Ninja 1.12.1; installed libxerces-c-dev 3.2.4+debian-1.3+b2. Compiler warnings as errors. UBSan instruments the harness, not the precompiled Xerces library. The ASCII-only transcode path is not a general UTF-8 writer. For production use DOMLSOutput with an explicit encoding and byte sink.</p></section>
+<section id="engineering"><h2>05 / Tradeoffs and engineering architecture</h2><div class="table"><table><thead><tr><th scope="col">Strength</th><th scope="col">Cost / boundary</th></tr></thead><tbody><tr><td>DTD and schema validation; namespace-aware parsing</td><td>Validity does not establish authorization, safety, cross-field engineering limits, or operator intent.</td></tr><tr><td>DOM inspection and editing</td><td>Tree allocations and lifetimes; loss of lexical details; mutations can change provenance.</td></tr><tr><td>SAX streaming</td><td>Lower tree-storage needs, but application must manage state, schema context and resource limits.</td></tr><tr><td>Configurable output</td><td>Default expansion, namespace handling, escaping and formatting can change representation.</td></tr><tr><td>Portable C++ API</td><td>Native ABI and dependencies; platform initialization, cleanup, encoding and version qualification.</td></tr></tbody></table></div><h3>Proposed ingestion pipeline</h3><ol><li>Accept a size-limited input and retain an immutable original or cryptographic digest where audit rules permit.</li><li>Use a trusted schema with explicit identity and digest. Deny external resources by policy unless allowlisted; constrain parser and input resources.</li><li>Read effective values and provenance before editing. Differentiate omitted without default, grammar default, explicit input, and programmatic override.</li><li>Perform typed domain validation and authorization; reject missing explicit approvals, regardless of effective values. Commit atomically only after the entire input passes.</li><li>Persist canonical typed configuration together with schema version, provenance, and source lineage. Replay from committed data, not from a mutable schema or parser default.</li></ol><p>In production, disable DTD processing when not needed and establish a deny-by-default resolver, entity expansion limits and document size/depth limits, time and memory budgets. Xerces' SecurityManager and resolver controls need version-specific review and tests. External schemas and entities are distinct access paths; one flag is not a complete sandbox. The project maintenance warning is a reason to evaluate alternative maintained parsers for new untrusted-input services.</p><p><strong>License:</strong> Apache 2.0. Redistribution and modification are permitted subject to applicable license, notice, attribution and patent terms. Preserve relevant notices and mark changes where required. Dependencies may have separate licenses. <a href="#ref6">[6]</a></p></section>
+<section id="dotnet"><h2>06 / Should this be ported to .NET 11?</h2><div class="callout"><strong>Recommendation: use existing solutions; adapt provenance contracts, not the parser.</strong> System.Xml already supplies the crucial semantics and is the natural managed baseline. A full Xerces port would duplicate a large mature subsystem and inherit considerable security obligations.</div>
+<div class="table"><table><thead><tr><th scope="col">Option</th><th scope="col">Verified capability and maturity</th><th scope="col">Decision</th></tr></thead><tbody><tr><td>System.Xml.XmlReader / XmlSchemaSet</td><td>Built-in streaming validation and IsDefault for schema- or DTD-supplied attributes; .NET 11 API documentation. Mature framework.</td><td>Preferred for direct typed ingestion; retain provenance while reading.</td></tr><tr><td>System.Xml.XmlDocument</td><td>DOM editing and XmlAttribute.Specified; existing managed equivalent for the DTD scenario.</td><td>Use if tree edits are essential; capture before mutation.</td></tr><tr><td>System.Xml.ReaderWriter 4.3.1 / XmlDocument 4.3.0 NuGet</td><td>Older Microsoft packages for compatibility with .NET Standard and legacy consumers. Not independent new parsers.</td><td>Use .NET 11 shared framework instead of adding legacy packages solely for these APIs.</td></tr><tr><td>SaxonCS-EE 13.1.0</td><td>October 15, 2026 release; targets .NET 10, vendor supports .NET 10+; XSD 1.1, XPath 3.1, XQuery 3.1, XSLT 3.0. Transpiled SaxonJ, not Xerces. Proprietary license.</td><td>Evaluate only when advanced schema or transformation capability justifies cost; no purchase authorized or made.</td></tr><tr><td>Native C ABI around Xerces</td><td>Proposed approach if exact legacy behavior is required. No maintained direct managed Xerces-C++ port was verified by the searches.</td><td>Consider narrowly, with stable buffer and error contracts; no direct C++ ABI exposure.</td></tr></tbody></table></div>
+<p>Microsoft's API references document IsDefault and Specified explicitly. NuGet supplies the older compatibility packages; Saxonica's product and package listings verify a current advanced alternative. The absence of a verified direct port is not evidence of a market gap. <a href="#ref9">[9]</a>–<a href="#ref16">[16]</a></p><h3>Illustrative .NET 11 probe (not compiled)</h3><pre tabindex="0"><code>using System;
+using System.IO;
+using System.Xml;
+
+const string xml = """
+&lt;!DOCTYPE config [
+  &lt;!ELEMENT config EMPTY&gt;
+  &lt;!ATTLIST config mode CDATA "safe"&gt;
+]&gt;
+&lt;config/&gt;
+""";
+var settings = new XmlReaderSettings
+{
+    DtdProcessing = DtdProcessing.Parse,
+    ValidationType = ValidationType.DTD,
+    XmlResolver = null,
+    MaxCharactersFromEntities = 4096,
+    MaxCharactersInDocument = 65536
+};
+using var reader = XmlReader.Create(new StringReader(xml), settings);
+reader.MoveToContent();
+if (!reader.MoveToAttribute("mode"))
+    throw new InvalidDataException("Missing effective mode");
+string value = reader.Value;
+bool fromDefault = reader.IsDefault;
+reader.MoveToElement();
+while (reader.Read()) { } // finish validation before publishing
+Console.WriteLine($"{value}, default={fromDefault}");
+// Expected: safe, default=True. Not executed in today's lab.</code></pre><p>For this controlled inline DTD, the expected output is safe, default=True. The resolver is explicitly null and document/entity character limits are set. For ordinary untrusted XML use DtdProcessing.Prohibit unless a specific validated design needs DTDs; trusted XSDs may be configured separately with controlled resolution. Do not publish any partially validated result. The limits in this example are not a complete memory, recursion or time bound.</p><h3>What is worth building?</h3><p>A small cross-language provenance adapter would give a strongly typed result, such as:</p><pre tabindex="0"><code>public enum FieldOrigin
+{
+    Missing, GrammarDefault, ExplicitInput, ProgramOverride
+}
+public readonly record struct Field&lt;T&gt;(T Value, FieldOrigin Origin);
+public readonly record struct SchemaRevision(string Sha256);</code></pre><p>The illustrative Field type alone does not enforce valid combinations (a Missing field still carries a T); a production API could use a discriminated union or validated factory and separate effective value from authorization. ExplicitInput must mean present in the accepted original input, not simply DOM Specified after editing. Require a matching schema revision and provenance record for safety-relevant fields. Generate C++20 and C# code from a common schema only if the required constraints and conversion behavior are specified.</p>
+<div class="table"><table><thead><tr><th scope="col">Scope</th><th scope="col">Engineering estimate</th></tr></thead><tbody><tr><td>Run managed probes against the 256-mask corpus, including XSD variants</td><td>1–3 days</td></tr><tr><td>Typed ingestion adapter with audit, schema revision and commit tests</td><td>1–3 weeks</td></tr><tr><td>Native C ABI wrapper and cross-platform qualification</td><td>3–8 weeks</td></tr><tr><td>Comprehensive managed Xerces replacement</td><td>Many months to years; not recommended</td></tr></tbody></table></div><p>Estimates are planning judgments, not measured project durations. The .NET runtime source is MIT licensed; an independently developed adapter can choose a compatible license. A direct derivative of Apache code must preserve its Apache obligations; SaxonCS-EE is proprietary. A reflection-free reader and typed mapping design is a plausible Native AOT candidate, but actual warnings and execution of all dependency paths matter. Native AOT requires trimming and restricts dynamic loading/code generation. Avoid assuming reflection-based XmlSerializer or third-party packages are AOT-safe. Test publish with a real .NET 11 SDK and selected RID, treat relevant IL trimming/AOT diagnostics as actionable, and run the published executable. Native AOT does not establish real-time behavior. <a href="#ref17">[17]</a></p></section>
+<section id="applications"><h2>07 / Adoption and proposed applications</h2><p><strong>Documented actual integration:</strong> GDAL's GMLAS driver lists Xerces as a build dependency and requires Xerces-C 3.1 or newer. This is evidence of actual upstream integration into a geospatial software framework, not proof of deployment in any particular operational mission. The driver handles application-schema-driven XML, making it a good real-world example. <a href="#ref8">[8]</a></p><div class="table"><table><thead><tr><th scope="col">Domain</th><th scope="col">Proposed use (not verified deployment)</th></tr></thead><tbody><tr><td>Spacecraft engineering</td><td>Validate ground-side command definitions or instrument settings, requiring explicit selection for critical modes.</td></tr><tr><td>VeloSim</td><td>Persist fully resolved, versioned initial conditions and field origin to ensure replay is independent of changing schema defaults.</td></tr><tr><td>RISCue RTOS</td><td>Host-side validation and deterministic code generation of fixed-capacity configuration tables; avoid deploying an unqualified general XML DOM parser to the target.</td></tr><tr><td>Hierarchical state machines</td><td>Validate transition parameters, classify missing/defaulted/explicit guards, reject ambiguous admission before changing state.</td></tr><tr><td>Historical aerial reconstruction</td><td>Use schema-driven GML interchange where relevant; preserve source lineage for features and inherited metadata.</td></tr><tr><td>Strongly typed .NET / Lean</td><td>Prove simple ingestion invariants over a finite presence mask: no required explicit field may pass if it originated solely from a default.</td></tr></tbody></table></div><p>No user project source was inspected or modified in this investigation. These are architectural suggestions, not claimed existing implementations.</p></section>
+<section id="limits"><h2>08 / Qualification boundaries</h2><p>The code and mathematical oracle were reviewed for the specified finite domain and compiled in two configurations. The experiment is not a security qualification, conformance suite, or independent human review. No .NET SDK was present. Native AOT, XSD defaults, namespace handling, Unicode encodings, hostile input, resolver bypass, parser recovery, allocation limits, sanitizing Xerces itself, fuzzing, newer Xerces releases, Windows/ARM, concurrency, and performance/WCET remain untested. Serializer behavior was checked for these internal-DTD fixtures only; other grammar and output configurations may differ. Browser and assistive-technology audits were not performed; the page uses semantic landmarks, text alternatives, responsive CSS, visible focus and a print layout.</p><p>Engineering conclusion: <strong>effective value, original source presence, current DOM state and authorized configuration are distinct contracts.</strong> Keep them separate. A successful parse is the beginning of acceptance, not its conclusion.</p></section>
+<section id="sources"><h2>09 / Primary references</h2><p>Retrieved December 26, 2026. References are linked for verification; the explanation, laboratory and results are self-contained.</p><ol><li id="ref1"><a href="https://xerces.apache.org/xerces-c/">Apache Xerces-C++ project and maintenance warning</a></li><li id="ref2"><a href="https://www.w3.org/TR/xml/#sec-attr-defaults">W3C XML 1.0, §3.3.2 attribute defaults</a></li><li id="ref3"><a href="https://xerces.apache.org/xerces-c/apiDocs-3/classDOMAttr.html">DOMAttr API</a></li><li id="ref4"><a href="https://xerces.apache.org/xerces-c/apiDocs-3/classDOMLSSerializer.html">DOMLSSerializer API</a></li><li id="ref5"><a href="https://xerces.apache.org/xerces-c/apiDocs-3/classAbstractDOMParser.html">AbstractDOMParser configuration and external DTD caveat</a></li><li id="ref6"><a href="https://xerces.apache.org/xerces-c/faq-distrib-3.html">Apache licensing FAQ</a></li><li id="ref7"><a href="https://cmake.org/cmake/help/latest/module/FindXercesC.html">CMake FindXercesC</a></li><li id="ref8"><a href="https://gdal.org/en/stable/drivers/vector/gmlas.html">GDAL GMLAS driver dependency</a></li><li id="ref9"><a href="https://learn.microsoft.com/dotnet/api/System.Xml.XmlReader.IsDefault">Microsoft XmlReader.IsDefault</a></li><li id="ref10"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.xml.xmlattribute.specified">Microsoft XmlAttribute.Specified</a></li><li id="ref11"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.xml.xmlreadersettings.dtdprocessing?view=net-11.0">Microsoft DtdProcessing (.NET 11)</a></li><li id="ref12"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.xml.xmlreader?view=net-11.0">Microsoft XmlReader (.NET 11)</a></li><li id="ref13"><a href="https://www.nuget.org/packages/System.Xml.ReaderWriter/4.3.1">NuGet System.Xml.ReaderWriter 4.3.1</a></li><li id="ref14"><a href="https://www.nuget.org/packages/System.Xml.XmlDocument/4.3.0">NuGet System.Xml.XmlDocument 4.3.0</a></li><li id="ref15"><a href="https://www.saxonica.com/html/products/latest.html">Saxonica current releases</a></li><li id="ref16"><a href="https://www.nuget.org/packages/SaxonCS-EE/13.1.0">NuGet SaxonCS-EE 13.1.0</a></li><li id="ref17"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT limitations</a></li></ol></section></main><footer>Daily Library Deep Dive · December 26, 2026 · Original experimental analysis. Local Windows synchronization not performed. Publication and email delivery status are reported separately.</footer></body></html>
