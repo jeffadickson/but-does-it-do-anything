@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>libkml: Altitude Is Not Elevation — 2026-12-30</title><style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--paper:#fff;--fg:#172a3b;--muted:#4d6073;--accent:#075c70;--line:#c7d3df;--code:#edf2f6}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 system-ui,sans-serif}main,header,footer{max-width:960px;margin:auto;padding:clamp(16px,4vw,42px)}header{padding-bottom:18px}main{background:var(--paper);border:1px solid var(--line);border-radius:18px}h1,h2,h3{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(2rem,5vw,3.6rem);margin:.5rem 0}h2{margin-top:2.8rem;border-top:1px solid var(--line);padding-top:1.3rem}h3{margin-top:1.6rem}p{max-width:75ch}a{color:var(--accent);text-underline-offset:3px}a:focus-visible,pre:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.eyebrow{font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700}.muted,figcaption{color:var(--muted);font-size:.92rem}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:24px 0}.metric{border:1px solid var(--line);border-radius:12px;padding:15px}.metric strong{display:block;font-size:1.9rem;color:var(--accent);line-height:1.25}nav ol{columns:2;column-gap:2rem;padding-left:1.4rem}nav li{break-inside:avoid;margin:.35rem 0}pre{overflow:auto;background:var(--code);border:1px solid var(--line);border-radius:9px;padding:16px;font:14px/1.55 ui-monospace,monospace;tab-size:4}code{font-family:ui-monospace,monospace}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;vertical-align:top}th{background:var(--code)}.tablewrap{overflow:auto}figure{margin:1.5rem 0}svg{max-width:100%;height:auto;color:var(--fg)}.note{border-left:4px solid var(--accent);padding-left:16px}.skip{position:absolute;left:-10000px}.skip:focus{left:10px;top:10px;background:var(--paper);padding:10px;z-index:1}li{margin:.3rem 0}footer{font-size:.85rem;color:var(--muted)}@media(max-width:600px){nav ol{columns:1}main{border-radius:0}td,th{padding:8px}}@media(prefers-color-scheme:dark){:root{--bg:#101923;--paper:#172432;--fg:#e3edf5;--muted:#b5c7d6;--accent:#8bd8ea;--line:#42566a;--code:#111d29}}@media print{body,main{background:white;color:black}main{border:0;padding:0}header,footer{padding:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee}a{color:black}.metric{break-inside:avoid}h2,h3{break-after:avoid}}
+</style></head><body><a class="skip" href="#main">Skip to article</a><header><div class="eyebrow">Daily library deep dive · 30 December 2026</div><h1>libkml: Altitude is not elevation</h1><p>A C++ geometry interchange library exposes a subtle information-loss hazard: an absent altitude becomes an explicit zero after serialization.</p><p class="muted">C++20 · geospatial visualization · KML 2.2 · BSD-3-Clause</p></header><main id="main">
+<div class="metrics"><div class="metric"><strong>512</strong>original documents across two builds</div><div class="metric"><strong>128 / 128</strong>missing altitudes materialized across both builds</div><div class="metric"><strong>4,096</strong>grouped assertions passed</div><div class="metric"><strong>2 / 2</strong>CTest configurations passed</div></div>
+<nav aria-label="Contents"><h2>Contents</h2><ol><li><a href="#overview">Why libkml</a></li><li><a href="#semantics">Altitude versus elevation</a></li><li><a href="#experiment">Experimental finding</a></li><li><a href="#build">Reproduce the C++20 lab</a></li><li><a href="#tradeoffs">Tradeoffs and licensing</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#engineering">Engineering applications</a></li><li><a href="#limits">Review and limits</a></li><li><a href="#references">References</a></li></ol></nav>
+<section id="overview"><h2>1. Why libkml?</h2><p>libkml is a native C++ implementation of the KML geographic visualization format. It provides a structured object model for placemarks, geometries, folders, styles, overlays, and associated KML/KMZ processing utilities. Unlike a generic XML parser, it provides domain-specific element types, factories, and serialization. The project describes itself as a KML 2.2 reference implementation; OGC also publishes KML 2.3, so do not infer full 2.3 coverage. [<a href="#r1">1</a>, <a href="#r3">3</a>]</p><p>Practical value: generate overlays for aerial reconstruction, inspect routes, annotate survey observations, exchange visualization layers with geographic tools. KML is a presentation format, not a complete terrain model or survey evidence database. GDAL explicitly warns that its conversion to OGR's simpler feature model can lose structure. [<a href="#r6">6</a>]</p><h3>Verified adoption</h3><p>The GDAL LIBKML driver explicitly depends on libkml and can read and create KML/KMZ datasets; its build documentation lists the required components. This is documented real integration, not an assertion of deployment scale. [<a href="#r6">6</a>, <a href="#r7">7</a>]</p></section>
+<section id="semantics"><h2>2. Same numeric coordinate, three different elevations</h2><p>KML point tuples are longitude, latitude, and optionally altitude, in that order. Longitude and latitude are angular degrees, not local Cartesian distances. Altitude is interpreted according to the geometry's altitude mode. The default for a Point is clampToGround. Absolute altitude uses the sea-level reference defined by KML; it is not interchangeable with an ellipsoidal GPS altitude. The KML vertical datum is associated with the EGM96 geoid. [<a href="#r4">4</a>, <a href="#r5">5</a>, <a href="#r13">13</a>]</p>
+<pre tabindex="0"><code>&lt;Point&gt;
+  &lt;altitudeMode&gt;relativeToGround&lt;/altitudeMode&gt;
+  &lt;coordinates&gt;-118,34,80&lt;/coordinates&gt;
+&lt;/Point&gt;</code></pre>
+<p>Assume synthetic terrain at 200 m in the same vertical reference. For the tuple above, absolute, clamped, and relative modes give 80, 200, and 280 m respectively. This is an arithmetic model, not an actual terrain query.</p>
+<figure><svg viewBox="0 0 600 260" role="img" aria-labelledby="diagramtitle diagramdesc"><title id="diagramtitle">Three interpretations of an 80 meter altitude</title><desc id="diagramdesc">At an assumed terrain elevation of 200 meters, absolute mode gives 80 meters, clamp gives 200, and relative gives 280.</desc><rect x="55" y="90" width="510" height="128" fill="#8c785b" opacity=".18"/><path d="M55 90H565" stroke="currentColor" stroke-width="2"/><path d="M55 218H565" stroke="currentColor" stroke-dasharray="5 4"/><g font-size="15" fill="currentColor"><text x="55" y="83">Terrain 200 m</text><text x="55" y="239">Reference zero</text><text x="155" y="188" text-anchor="middle">Absolute: 80 m</text><text x="320" y="115" text-anchor="middle">Clamped: 200 m</text><text x="480" y="28" text-anchor="middle">Relative: 280 m</text></g><g fill="#178398" stroke="currentColor"><circle cx="155" cy="167" r="7"/><circle cx="320" cy="90" r="7"/><circle cx="480" cy="39" r="7"/></g><path d="M480 46V90" stroke="currentColor" stroke-dasharray="4 4"/></svg><figcaption>Conceptual cross-section. The numerical altitude is identical in each case; the mode controls its interpretation.</figcaption></figure>
+<div class="tablewrap"><table><thead><tr><th>Mode</th><th>Resolution rule</th><th>Inputs needed</th></tr></thead><tbody><tr><td>clampToGround / omitted</td><td>Terrain elevation</td><td>Terrain surface</td></tr><tr><td>relativeToGround</td><td>Terrain + supplied altitude</td><td>Terrain and offset</td></tr><tr><td>absolute</td><td>Supplied altitude</td><td>Vertical-reference interpretation</td></tr></tbody></table></div><p>Sea-floor modes use the gx namespace and are outside this lab. Actual viewers use terrain and rendering policies; the application must not treat the formula as proof of displayed height or physical clearance.</p></section>
+<section id="experiment"><h2>3. A surprising serialization result</h2><p>The libkml Vec3 interface exposes both get_altitude() and has_altitude(). A two-component tuple originally parses with altitude 0 and has_altitude false. A three-component tuple ending in zero parses with the same numeric value but presence true. In the installed version, SerializePretty followed by Parse materializes the missing altitude as an explicit zero.</p>
+<div class="tablewrap"><table><thead><tr><th>Input tuple</th><th>Before serialization</th><th>After reparsing</th></tr></thead><tbody><tr><td><code>-118,34</code></td><td>0, absent</td><td>0, present</td></tr><tr><td><code>-118,34,0</code></td><td>0, present</td><td>0, present</td></tr><tr><td><code>-118,34,80</code></td><td>80, present</td><td>80, present</td></tr></tbody></table></div>
+<p class="note"><strong>Key finding:</strong> a numeric round trip does not imply preservation of observational provenance. If missing height means unknown survey elevation, materializing zero is an information-loss boundary. Preserve the original document or capture presence metadata before serializing.</p>
+<p>Corpus: 16 distinct synthetic longitude/latitude pairs × 4 mode choices (omitted, clamp, relative, absolute) × 4 altitude choices (omitted, 0, 80, −20) = 256 documents per build. Every document is serialized and reparsed. The four grouped assertions per original/reparsed document cover numeric coordinates, presence flags, mode, and the arithmetic resolution model. 64 missing altitudes became present per build. No numeric or mode changes were observed in this corpus. The test expects the observed version-specific materialization; it would fail on a future implementation that preserves absence. Such a change would deserve investigation, not automatically count as a regression.</p><p>The first release test intentionally assumed preservation and failed immediately on the first omitted altitude. Diagnostic output showed the original presence flag was false and reparsed flag true. The revised test records the measured behavior explicitly rather than claiming the library preserves it.</p>
+</section>
+<section id="build"><h2>4. Reproduce the C++20 laboratory</h2><p>Actual environment: Debian Linux x86-64, GCC 14.2.0, CMake 3.31.6, Ninja 1.12.1, libkml 1.3.0 (Debian 1.3.0-12+b2). The complete harness follows. It uses explicit runtime checks rather than assert, which can disappear in Release builds. Install a compiler, CMake, Ninja, pkg-config and libkml-dev on Debian-compatible systems.</p><h3>main.cpp</h3><pre tabindex="0"><code>#include &lt;kml/dom.h&gt;
+#include &lt;array&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+namespace kd = kmldom;
+void check(bool ok) {
+    if (!ok) throw std::runtime_error("contract violated");
+}
+struct Sample {
+    double lon, lat, altitude;
+    bool has_altitude, has_mode;
+    int mode;
+};
+Sample read(const kd::ElementPtr&amp; root) {
+    auto kml = kd::AsKml(root);
+    check(bool(kml));
+    auto pm = kd::AsPlacemark(kml-&gt;get_feature());
+    check(bool(pm));
+    auto p = kd::AsPoint(pm-&gt;get_geometry());
+    check(bool(p) &amp;&amp; p-&gt;has_coordinates() &amp;&amp; !p-&gt;has_gx_altitudemode());
+    auto c = p-&gt;get_coordinates();
+    check(c-&gt;get_coordinates_array_size() == 1);
+    auto v = c-&gt;get_coordinates_array_at(0);
+    return {v.get_longitude(), v.get_latitude(), v.get_altitude(),
+            v.has_altitude(), p-&gt;has_altitudemode(), p-&gt;get_altitudemode()};
+}
+double resolve(const Sample&amp; s, double terrain) {
+    switch (s.mode) {
+        case kd::ALTITUDEMODE_CLAMPTOGROUND: return terrain;
+        case kd::ALTITUDEMODE_RELATIVETOGROUND: return terrain + s.altitude;
+        case kd::ALTITUDEMODE_ABSOLUTE: return s.altitude;
+        default: throw std::runtime_error("unsupported altitude mode");
+    }
+}
+int main() {
+    const std::array&lt;std::string,4&gt; modes{"", "clampToGround", "relativeToGround", "absolute"};
+    const std::array&lt;int,4&gt; expected_modes{0,0,1,2};
+    const std::array&lt;std::string,4&gt; suffixes{"", ",0", ",80", ",-20"};
+    const std::array&lt;double,4&gt; heights{0,0,80,-20};
+    unsigned documents=0, roundtrips=0, checks=0, materialized=0;
+    for (int i=0; i&lt;16; ++i) {
+        const int lon=-118+i, lat=34+i;
+        const double terrain=200+10*i;
+        for (unsigned m=0; m&lt;modes.size(); ++m) {
+            for (unsigned a=0; a&lt;suffixes.size(); ++a) {
+                std::string xml="&lt;kml xmlns=\"http://www.opengis.net/kml/2.2\"&gt;&lt;Placemark&gt;&lt;Point&gt;";
+                if (m) xml += "&lt;altitudeMode&gt;"+modes[m]+"&lt;/altitudeMode&gt;";
+                xml += "&lt;coordinates&gt;"+std::to_string(lon)+","+std::to_string(lat)+suffixes[a]+"&lt;/coordinates&gt;&lt;/Point&gt;&lt;/Placemark&gt;&lt;/kml&gt;";
+                std::string error;
+                auto root=kd::Parse(xml,&amp;error);
+                check(bool(root));
+                const auto s=read(root);
+                ++documents;
+                const double expected=m&lt;2?terrain:m==2?terrain+heights[a]:heights[a];
+                auto verify=[&amp;](const Sample&amp; v, bool serialized) {
+                    check(v.lon==lon &amp;&amp; v.lat==lat &amp;&amp; v.altitude==heights[a]);
+                    check(v.has_altitude==(serialized || a!=0) &amp;&amp; v.has_mode==(m!=0));
+                    check(v.mode==expected_modes[m]);
+                    check(resolve(v,terrain)==expected);
+                    checks+=4;
+                };
+                verify(s,false);
+                error.clear();
+                auto again=kd::Parse(kd::SerializePretty(root),&amp;error);
+                check(bool(again));
+                const auto r=read(again);
+                verify(r,true);
+                if (!s.has_altitude &amp;&amp; r.has_altitude) ++materialized;
+                ++roundtrips;
+            }
+        }
+    }
+    std::cout &lt;&lt; "documents=" &lt;&lt; documents &lt;&lt; " roundtrips=" &lt;&lt; roundtrips
+              &lt;&lt; " materialized=" &lt;&lt; materialized &lt;&lt; " grouped checks=" &lt;&lt; checks &lt;&lt; '\n';
+}</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(kml_lab LANGUAGES CXX)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(KML REQUIRED IMPORTED_TARGET libkml)
+add_executable(kml_lab main.cpp)
+target_compile_features(kml_lab PRIVATE cxx_std_20)
+target_link_libraries(kml_lab PRIVATE PkgConfig::KML)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(kml_lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+enable_testing()
+add_test(NAME altitude_contract COMMAND kml_lab)</code></pre><h3>Build commands</h3><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release --output-on-failure
+./release/kml_lab
+
+cmake -S . -B ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-fsanitize=undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined'
+cmake --build ubsan
+ctest --test-dir ubsan --output-on-failure
+./ubsan/kml_lab</code></pre>
+<h3>Measured result (both builds)</h3><pre tabindex="0"><code>documents=256 roundtrips=256 materialized=64 grouped checks=2048
+CTest: 1/1 passed in each build</code></pre>
+<p>Full UBSan initially failed to link because the installed libkml lacked the typeinfo symbols needed by vptr instrumentation. The revised build disables vptr checks, retains other undefined-behavior checks, and passes. The precompiled library is not instrumented. Both builds used compiler warnings as errors. This is not an upstream library test suite or a performance benchmark.</p></section>
+<section id="tradeoffs"><h2>5. Tradeoffs and licensing</h2><p>Strengths: domain-aware tree traversal, KML-specific types, generation and parsing, documented downstream integration. Costs: native ABI and dependency management, DOM allocation and ownership, incomplete coverage of later standards, potential loss during conversions, and no terrain-resolution guarantee. The BSD-3-Clause upstream license permits broad reuse with required notices and non-endorsement terms; dependencies carry separate terms. [<a href="#r2">2</a>] The tested release is mature but old; check upstream changes, distro patches and vulnerability advisories before deployment.</p><p>Do not assume the example is safe on arbitrary input. For external KML/KMZ, bound archive and XML sizes and recursion, disallow unwanted external retrieval and network links, validate namespace/schema and coordinate ranges, and isolate extraction paths. The demo does not implement such a policy or independently validate the schema. A parsed result is a candidate, not an accepted observation.</p></section>
+<section id="dotnet"><h2>6. Should this be ported to .NET 11?</h2><p><strong>Recommendation: use an existing solution, SharpKML, and adapt the provenance and elevation contracts.</strong> There is no established need for a full new managed port. SharpKML's author explicitly identifies Google's libkml as its inspiration and explains that it is a C# rewrite rather than SWIG bindings. [<a href="#r8">8</a>]</p>
+<div class="tablewrap"><table><thead><tr><th>Solution</th><th>Coverage and maturity</th><th>License / AOT</th></tr></thead><tbody><tr><td>SharpKml.Core 6.1.0</td><td>Typed KML 2.2 model, KML/KMZ read/write. NuGet lists April 18, 2024 as the release date, and .NET Standard assets. Established package, verify maintenance and exact semantic coverage.</td><td>MIT; Native AOT status not verified. Framework compatibility is not an AOT certification.</td></tr><tr><td>System.Xml.XmlReader / XmlWriter</td><td>Built-in streaming XML parsing and writing; no KML model or altitude resolution. Good for a deliberately small accepted subset.</td><td>.NET runtime MIT; direct typed parsing avoids custom runtime code generation. Publish and test.</td></tr><tr><td>System.IO.Compression.ZipArchive</td><td>Built-in ZIP container primitives for KMZ; no KML semantics or safe extraction policy by itself.</td><td>Framework; AOT plausibility, not tested.</td></tr><tr><td>Native libkml behind C ABI</td><td>Use when exact native semantics or integration is needed. Explicit ownership, UTF-8, errors and deployment contracts.</td><td>BSD-3-Clause plus wrapper/dependencies; static or P/Invoke interop is feasible, not tested.</td></tr></tbody></table></div>
+<p>Sources: [<a href="#r8">8</a>–<a href="#r12">12</a>]. Native AOT requires trimming and restricts dynamic loading and runtime code generation. No .NET SDK is installed in this environment. SharpKML's trimming annotations, parser internals and preservation of missing altitude were not qualified today; do not assume it shares the C++ serializer's behavior. Verify with a net11.0 test application, analyze warnings, publish for each target RID, then rerun the identical fixture corpus. For example, <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code> (with the necessary SDK and native toolchain installed).</p>
+<h3>Strongly typed adapter proposal (illustrative, uncompiled)</h3><pre tabindex="0"><code>public readonly record struct LongitudeDegrees(double Value);
+public readonly record struct LatitudeDegrees(double Value);
+public readonly record struct OrthometricMetres(double Value);
+public enum AltitudeMode { ClampToGround, RelativeToGround, Absolute }
+
+public readonly record struct KmlObservation(
+    LongitudeDegrees Longitude,
+    LatitudeDegrees Latitude,
+    double? SourceAltitudeMetres,
+    AltitudeMode? SourceMode);
+
+public readonly record struct ResolvedElevation(
+    OrthometricMetres Height,
+    string TerrainRevision,
+    string VerticalDatum);</code></pre>
+<p>Production constructors should enforce finite ranges and validity, and resolution should return an explicit unknown/error result for omitted required measurements, missing terrain or datum mismatch. The nullable input fields preserve missingness separately from an effective mode or numeric default. Record structs are illustrative and do not prevent invalid default construction. Keep source IDs and original XML digest alongside the observation. Separate rendering defaults from scientific acceptance.</p><p>Estimated effort (one experienced engineer, not a commitment): 2–5 days to qualify SharpKML with the corpus, 1–3 weeks for a restricted typed adapter, 3–8 weeks for a qualified native wrapper, and months for a complete managed equivalent with extension coverage. Reuse the existing library unless the validation effort identifies a real gap.</p></section>
+<section id="engineering"><h2>7. Engineering applications</h2><p><strong>Historical terrain and aerial reconstruction:</strong> export point observations and inferred features as different layers; preserve measured versus missing heights and terrain revision. For historical ground surfaces, using today's terrain as a reference can create a misleading reconstruction.</p><p><strong>Spacecraft and simulation:</strong> ground tracks, test range geometry, or coverage visualization can use KML as a derived output. Keep the original time reference, inertial/body frame and ellipsoidal-to-orthometric conversion outside the KML representation. Deterministic replay should reference a specific terrain dataset, coordinate conversion algorithm and versioned policy rather than the viewer's changing terrain.</p><p><strong>RISCue RTOS and state machines:</strong> use host-side KML tooling, then generate bounded target-side tables with explicit coordinate frame and units. A transition such as clearance verified must require accepted and resolved elevation, not just a parsed tuple. The C++20 and managed types can share regression vectors. These are proposed applications, not claims of existing use in the named projects.</p></section>
+<section id="limits"><h2>8. Technical review and limitations</h2><p>Reviewed upstream documentation, installed headers, arithmetic expectations, source-presence assertions, exact CMake commands and actual output. The complete directory listing in the user's repository was reviewed; it included ETL on October 24 and no dedicated libkml article. This review is author-side, not independent human peer review.</p><p>Only trusted generated Point documents with integer coordinates were tested. Not tested: malformed or hostile XML, archive extraction, namespace collisions, gx altitude modes, arbitrary floating values, geoid transformations, real DEM data, renderer output, KML 2.3, raw serialization, cross-platform behavior, allocation measurements, WCET, native-library sanitizer instrumentation, .NET compilation, Native AOT and browser accessibility audit. The simplified height oracle follows the documented rules but does not independently validate any actual terrain data or geodesy.</p><p><strong>Conclusion:</strong> a coordinate, the presence of a measurement, its vertical reference, and its resolved physical elevation are different contracts. Use a visualization library for visualization and keep source evidence independently controlled.</p></section>
+<section id="references"><h2>9. References</h2><p class="muted">Public documentation inspected 30 December 2026. Installed headers and actual test output are additional local evidence.</p><ol><li id="r1"><a href="https://github.com/libkml/libkml">Upstream libkml repository and documentation</a></li><li id="r2"><a href="https://github.com/libkml/libkml/blob/master/LICENSE">Upstream BSD license</a></li><li id="r3"><a href="https://www.ogc.org/standards/kml/">OGC KML standard and versions</a></li><li id="r4"><a href="https://developers.google.com/kml/documentation/kmlreference">Google KML element reference</a></li><li id="r5"><a href="https://developers.google.com/kml/documentation/altitudemode">Google altitude-mode documentation</a></li><li id="r6"><a href="https://gdal.org/en/stable/drivers/vector/libkml.html">GDAL LIBKML driver documentation</a></li><li id="r7"><a href="https://gdal.org/en/stable/development/building_from_source.html">GDAL build dependencies</a></li><li id="r8"><a href="https://github.com/samcragg/sharpkml/blob/main/README.md">SharpKML author repository and relationship to libkml</a></li><li id="r9"><a href="https://github.com/samcragg/sharpkml/blob/main/LICENSE">SharpKML MIT license</a></li><li id="r10"><a href="https://www.nuget.org/packages/SharpKml.Core/6.1.0">SharpKml.Core package and release history</a></li><li id="r11"><a href="https://learn.microsoft.com/en-us/dotnet/api/system.xml.xmlreadersettings?view=net-11.0">.NET 11 XmlReaderSettings</a></li><li id="r12"><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT overview</a></li><li id="r13"><a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000340">Library of Congress KML format description (vertical datum)</a></li></ol></section></main><footer>Daily Library Deep Dive · December 30, 2026 · Self-contained HTML; no external scripts, fonts or images.</footer></body></html>
