@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="A reproducible C++20 laboratory on Boost.Algorithm Boyer–Moore search, overlapping matches and transport chunk boundaries."><title>Boost.Algorithm — A chunk is not a message | January 1, 2027</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f9fa;--paper:#fff;--ink:#182635;--muted:#45576a;--rule:#cbd6df;--accent:#075e69;--code:#edf2f5}
+@media(prefers-color-scheme:dark){:root{--bg:#101820;--paper:#18242f;--ink:#e9f1f7;--muted:#b8c8d6;--rule:#40515f;--accent:#8adddf;--code:#101b24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:clamp(16px,4vw,48px)}header,section,nav{background:var(--paper);padding:clamp(18px,3vw,34px);border:1px solid var(--rule);border-radius:12px;margin:0 0 18px}h1,h2,h3{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(2rem,5vw,3.2rem);margin:.35em 0}h2{font-size:1.65rem;margin-top:0}h3{font-size:1.16rem}a{color:var(--accent);text-decoration:underline;text-underline-offset:.2em}a:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.eyebrow{font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}.muted,small{color:var(--muted)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.metric{border:1px solid var(--rule);padding:15px;border-radius:8px}.metric strong{display:block;font-size:1.7rem;color:var(--accent);font-variant-numeric:tabular-nums}.callout{border-left:4px solid var(--accent);padding:.3em 1em;background:var(--code)}pre{overflow:auto;max-width:100%;background:var(--code);padding:16px;border-radius:8px;font:13px/1.6 ui-monospace,monospace;tab-size:4}code{font-family:ui-monospace,monospace;font-size:.92em}table{border-collapse:collapse;width:100%;font-size:.95rem}th,td{text-align:left;border-bottom:1px solid var(--rule);padding:10px;vertical-align:top}th{font-weight:700}.table{overflow-x:auto}.diagram{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.bytes{display:flex;gap:4px;flex-wrap:wrap}.byte{border:1px solid var(--rule);padding:8px 12px;border-radius:5px;font-family:monospace}.match{border:2px solid var(--accent);font-weight:bold}.bar{height:18px;background:var(--rule);border-radius:5px;overflow:hidden}.bar span{display:block;height:100%;background:var(--accent)}footer{text-align:center;color:var(--muted);font-size:.9rem}.skip{position:absolute;left:-9999px}.skip:focus{left:10px;top:10px;background:var(--paper);padding:10px;z-index:5} @media print{body{background:white;color:black}main{max-width:none;padding:0}header,section,nav{border:0;padding:0;break-inside:auto}pre{white-space:pre-wrap;overflow:visible;background:#eee;color:black}a{color:black}.metric{break-inside:avoid}}
+</style></head><body><a class="skip" href="#why">Skip to article</a><main><header><div class="eyebrow">Daily library deep dive · <time datetime="2027-01-01">January 1, 2027</time></div><h1>Boost.Algorithm: A chunk is not a message</h1><p class="muted">C++20 · Exact sequence search · Streaming boundaries · Deterministic event traces</p><p>High-performance searching is useful only if the search domain is correct. A Boyer–Moore searcher can correctly report no matches in each individual input buffer while missing a match in the logical concatenation. Today we test this distinction, including overlapping occurrences.</p><div class="metrics"><div class="metric"><strong>122,910</strong>two-chunk configurations per build</div><div class="metric"><strong>13,916</strong>independent-chunk failures per build</div><div class="metric"><strong>100%</strong>corrected comparisons passed</div><div class="metric"><strong>2 / 2</strong>builds passed</div></div></header>
+<nav aria-label="Table of contents"><h2>Contents</h2><ol><li><a href="#why">Why it matters</a></li><li><a href="#boundary">Boundary experiment</a></li><li><a href="#results">Measured results</a></li><li><a href="#build">Reproduce the laboratory</a></li><li><a href="#tradeoffs">Engineering tradeoffs</a></li><li><a href="#dotnet">Should this be ported to .NET 11?</a></li><li><a href="#projects">Adoption and applications</a></li><li><a href="#limits">Review and limitations</a></li><li><a href="#refs">References</a></li></ol></nav>
+<section id="why"><h2>1. Why it matters</h2><p>Boost.Algorithm includes reusable searchers for Boyer–Moore, Boyer–Moore–Horspool and Knuth–Morris–Pratt. Boyer–Moore compares from the right of the pattern and uses precomputed shift information to rule out candidates. Reuse the object form when the same immutable pattern is searched in many random-access ranges. The procedural form constructs the searcher for a single call. Preprocessing costs memory and time; larger shifts can reduce comparisons in favorable inputs. See <a href="#refs">references 1–4</a>.</p><p>Possible uses include log indexing, binary format recognition, simulation trace analysis and data acquisition. It is not a parser, Unicode normalization engine or a streaming state machine. Modern C++ also offers std::boyer_moore_searcher (since C++17); for new code compare both with std::search and platform-optimized byte search before adding dependencies.</p><h3>Small example (same API exercised in laboratory)</h3><pre tabindex="0"><code>const std::string pattern = "ABA";
+const std::string text = "ABABA";
+const boost::algorithm::boyer_moore&lt;std::string::const_iterator&gt;
+    search(pattern.cbegin(), pattern.cend());
+auto [first, last] = search(text.cbegin(), text.cend());
+// First match: [0, 3). Restart at first + 1 to find offset 2.</code></pre><p>Keep the pattern alive and unchanged for the full lifetime of its search use. The searcher stores iterator-dependent state; moving or altering the underlying pattern can invalidate its assumptions.</p></section>
+<section id="boundary"><h2>2. Boundary experiment</h2><p>Search for <code>ABA</code> in <code>ABABA</code>. Two valid occurrences begin at offsets 0 and 2. Split at offset 2:</p><div class="diagram" role="img" aria-label="First chunk AB, second chunk ABA. Searching each separately misses offset zero."><div><small>Chunk 1</small><div class="bytes"><span class="byte">A</span><span class="byte">B</span></div></div><span aria-hidden="true">│</span><div><small>Chunk 2</small><div class="bytes"><span class="byte match">A</span><span class="byte match">B</span><span class="byte match">A</span></div></div></div><p>Independent searches return only offset 2. Retaining the last two elements of the first chunk yields the complete search window ABABA and restores both hits.</p><div class="callout"><strong>Invariant:</strong> for a nonempty pattern of length m, retain at most m−1 elements before each new chunk. Every newly completed occurrence lies in the resulting window. No full occurrence can lie wholly inside the retained suffix, so scanning that window produces no duplicate previous matches. Advance by one from each match start to retain overlapping hits. A contiguous stream and ordered, lossless chunks are preconditions.</div><p>Proof sketch: a match ending in the new chunk can start at most m−1 positions before that chunk begins. A prior match ends before the chunk and requires m elements, exceeding the retained suffix. Thus the corrected windows partition matches by completion chunk. The proof does not depend on how Boyer–Moore finds matches, only on exact search semantics. Empty chunks are harmless; empty patterns are explicitly outside this policy.</p></section>
+<section id="results"><h2>3. Measured results</h2><p>The corpus is exhaustive for binary-alphabet patterns of length 1–4 (30 patterns) and strings of length 0–8 (511 strings). Each pair is tested as one range, at every two-chunk split including endpoints, and as one-element chunks. The independent oracle compares every possible start using std::string::compare. It checks offsets and order, not just the number of matches.</p><div class="table"><table><thead><tr><th scope="col">Check</th><th scope="col">Per build</th><th scope="col">Result</th></tr></thead><tbody><tr><td>Contiguous search</td><td>15,330</td><td>All correct</td></tr><tr><td>Naive independent chunks</td><td>122,910</td><td>13,916 mismatches (11.32%)</td></tr><tr><td>Suffix-preserving two chunks</td><td>122,910</td><td>All correct</td></tr><tr><td>Suffix-preserving single-element chunks</td><td>15,330</td><td>All correct</td></tr></tbody></table></div><p><strong>Independent-chunk mismatch rate: 11.32% in this deliberately exhaustive small corpus.</strong></p><div class="bar" role="img" aria-label="11.32 percent mismatch rate"><span style="width:11.32%"></span></div><p>Both Release and UBSan Debug runs returned the same counts: 307,140 successful oracle comparisons combined (excluding the negative-control comparisons). This is not an estimate of field error rates or a performance benchmark.</p><pre tabindex="0"><code>Boost 1_83 whole=15330 splits=122910 independent_chunk_mismatches=13916 bytewise=15330</code></pre></section>
+<section id="build"><h2>4. Reproduce the laboratory</h2><p>Tested with installed Boost 1.83, GCC 14.2.0, CMake 3.31.6 and Ninja 1.12.1 on Linux. Both configurations compiled with warnings as errors; CTest passed 1/1 in each. Save these two files in the same directory. Boost headers are required; no Boost binary library is linked for this example.</p><h3>main.cpp</h3><pre tabindex="0"><code>#include &lt;boost/algorithm/searching/boyer_moore.hpp&gt;
+#include &lt;boost/version.hpp&gt;
+#include &lt;algorithm&gt;
+#include &lt;iostream&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+using Offsets = std::vector&lt;std::size_t&gt;;
+using Iter = std::string::const_iterator;
+using Searcher = boost::algorithm::boyer_moore&lt;Iter&gt;;
+
+Offsets oracle(const std::string&amp; text, const std::string&amp; pattern) {
+    Offsets out;
+    for (std::size_t i = 0; i + pattern.size() &lt;= text.size(); ++i)
+        if (text.compare(i, pattern.size(), pattern) == 0) out.push_back(i);
+    return out;
+}
+Offsets find_all(const std::string&amp; text, const Searcher&amp; search, std::size_t base = 0) {
+    Offsets out;
+    auto pos = text.cbegin();
+    while (pos != text.cend()) {
+        auto [first, last] = search(pos, text.cend());
+        if (first == text.cend()) break;
+        out.push_back(base + static_cast&lt;std::size_t&gt;(first - text.cbegin()));
+        pos = first + 1; // Retain overlapping matches; pattern is nonempty.
+    }
+    return out;
+}
+Offsets chunked(const std::string&amp; text, const Searcher&amp; search,
+                std::size_t m, const Offsets&amp; lengths, bool preserve) {
+    Offsets out;
+    std::string tail;
+    std::size_t consumed = 0;
+    for (auto length : lengths) {
+        auto window = tail + text.substr(consumed, length);
+        auto hits = find_all(window, search, consumed - tail.size());
+        out.insert(out.end(), hits.begin(), hits.end());
+        consumed += length;
+        if (preserve) tail = window.substr(window.size() - std::min(m - 1, window.size()));
+    }
+    return out;
+}
+std::string bits(unsigned value, unsigned length) {
+    std::string s(length, 'A');
+    for (unsigned i = 0; i &lt; length; ++i) if ((value &gt;&gt; i) &amp; 1U) s[i] = 'B';
+    return s;
+}
+void require(bool value) { if (!value) throw std::runtime_error("mismatch"); }
+int main() {
+    std::size_t whole = 0, splits = 0, lost = 0, bytewise = 0;
+    for (unsigned m = 1; m &lt;= 4; ++m)
+        for (unsigned p = 0; p &lt; (1U &lt;&lt; m); ++p) {
+            const auto pattern = bits(p, m);
+            const Searcher search(pattern.cbegin(), pattern.cend());
+            for (unsigned n = 0; n &lt;= 8; ++n)
+                for (unsigned t = 0; t &lt; (1U &lt;&lt; n); ++t) {
+                    const auto text = bits(t, n);
+                    const auto expected = oracle(text, pattern);
+                    require(find_all(text, search) == expected); ++whole;
+                    for (unsigned cut = 0; cut &lt;= n; ++cut) {
+                        const Offsets lengths{cut, n - cut};
+                        require(chunked(text, search, m, lengths, true) == expected);
+                        if (chunked(text, search, m, lengths, false) != expected) ++lost;
+                        ++splits;
+                    }
+                    require(chunked(text, search, m, Offsets(n, 1), true) == expected);
+                    ++bytewise;
+                }
+        }
+    std::cout &lt;&lt; "Boost " &lt;&lt; BOOST_LIB_VERSION &lt;&lt; " whole=" &lt;&lt; whole &lt;&lt; " splits=" &lt;&lt; splits
+              &lt;&lt; " independent_chunk_mismatches=" &lt;&lt; lost &lt;&lt; " bytewise=" &lt;&lt; bytewise &lt;&lt; '\n';
+}
+</code></pre><h3>CMakeLists.txt</h3><pre tabindex="0"><code>cmake_minimum_required(VERSION 3.20)
+project(search_lab LANGUAGES CXX)
+find_package(Boost REQUIRED CONFIG)
+add_executable(search_lab main.cpp)
+target_compile_features(search_lab PRIVATE cxx_std_20)
+target_link_libraries(search_lab PRIVATE Boost::headers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(search_lab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+include(CTest)
+add_test(NAME search_lab COMMAND search_lab)
+</code></pre><h3>Build and run</h3><pre tabindex="0"><code>cmake -S . -B release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build release
+ctest --test-dir release -V
+
+cmake -S . -B ubsan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  "-DCMAKE_CXX_FLAGS=-fsanitize=undefined -fno-sanitize-recover=all"
+cmake --build ubsan
+ctest --test-dir ubsan -V</code></pre><p>UBSan flags are for GCC/Clang-like toolchains. Use the normal Release build first on Windows with MSVC or clang-cl, and qualify a suitable sanitizer separately. The test uses exceptions rather than assert, so Release checks remain active.</p></section>
+<section id="tradeoffs"><h2>5. Engineering tradeoffs</h2><div class="table"><table><thead><tr><th>Approach</th><th>Strength</th><th>Cost / caveat</th></tr></thead><tbody><tr><td>Naive scanning</td><td>Simple independent oracle</td><td>Repeated comparisons; no automatic chunk continuity</td></tr><tr><td>Boost Boyer–Moore</td><td>Preprocessed reusable patterns; skips candidates</td><td>Random access and immutable live pattern; preprocessing storage</td></tr><tr><td>Suffix + batch search</td><td>Easy integration with existing searcher</td><td>Up to m−1 retained symbols, plus window copies and result allocations in this demo</td></tr><tr><td>Stateful KMP</td><td>One-pass prefix state, naturally crosses chunks</td><td>Needs prefix table and deliberate overlap/reset policy; Boost batch KMP API is not itself an incremental scanner</td></tr><tr><td>Aho–Corasick</td><td>Multiple patterns in one automaton</td><td>More preprocessing and automaton storage; output policy matters</td></tr></tbody></table></div><p>For RISCue, a fixed-size pattern and compile-time prefix table can avoid allocation; keep an explicit match state and checked absolute offset. For the test above, repeated calls enumerate all overlapping occurrences but can redo work. No claim of linear total cost or WCET is made for that wrapper. A buffer boundary must not trigger a reset unless the logical stream has ended or an explicit discontinuity occurred. A real frame protocol additionally needs length validation, escaping or an unambiguous framing scheme, integrity checks and recovery policy. A marker match alone establishes none of these.</p><p><strong>Licensing:</strong> Boost Software License 1.0, permissive; retain required notices when redistributing source and review the exact license text. The experiment is original and uses the public API, not a copy of library internals.</p></section>
+<section id="dotnet"><h2>6. Should this be ported to .NET 11?</h2><p><strong>Recommendation: use existing solutions; adapt the streaming contract, not the Boost library.</strong> Current Microsoft API documentation lists .NET 11 for MemoryExtensions.IndexOf and SequenceReader. No .NET SDK was available to test the documented APIs on this run.</p><div class="table"><table><thead><tr><th>Alternative</th><th>Capability and maturity</th><th>Qualification</th></tr></thead><tbody><tr><td>ReadOnlySpan&lt;T&gt;.IndexOf</td><td>Established framework API for one contiguous sequence, including bytes; natural baseline.</td><td>Not a stateful scanner; no assumption of Boyer–Moore implementation.</td></tr><tr><td>SequenceReader&lt;byte&gt;.TryReadTo</td><td>Established segmented sequence API for multi-byte delimiter parsing; consumes according to chosen policy.</td><td>Retain incomplete input across reads. Not all-overlapping-match enumeration.</td></tr><tr><td>System.IO.Pipelines</td><td>Established asynchronous transport buffering, segmented sequences and backpressure.</td><td>Correct consumed/examined positions and buffer lifetime required; not a matcher by itself.</td></tr><tr><td>AhoCorasick 2.0.279</td><td>Managed multi-pattern string search, .NET Standard 2.0; package release listed July 20, 2024. MIT. Existing port from CoffeeScript.</td><td>Different algorithm and text interface; byte offsets, incremental API and Native AOT not established. Not a direct Boost port.</td></tr></tbody></table></div><p>No maintained API-equivalent managed Boost Boyer–Moore port was established by targeted NuGet and web searches; this is not an exhaustive proof of absence. The framework already covers typical contiguous and segmented searches. A literal port would be straightforward in C# using arrays, spans and preprocessing, but would need benchmarks demonstrating value over framework optimizations. Framework runtime source is MIT; AhoCorasick has an MIT license and Boost uses BSL-1.0. If reusing source, retain corresponding notices.</p><h3>Illustrative delimiter reader</h3><pre tabindex="0"><code>// Illustrative .NET 11 code; not compiled in this run.
+using System;
+using System.Buffers;
+
+static bool TryReadFrame(ref SequenceReader&lt;byte&gt; reader,
+                         ReadOnlySpan&lt;byte&gt; delimiter,
+                         out ReadOnlySequence&lt;byte&gt; frame)
+{
+    if (delimiter.IsEmpty)
+        throw new ArgumentException("Empty delimiter");
+    return reader.TryReadTo(out frame, delimiter, advancePastDelimiter: true);
+}
+// Keep unconsumed bytes between reads. Do not use frame after
+// PipeReader.AdvanceTo releases its underlying buffer.
+// This is a delimiter parser, not an overlapping-match enumerator.
+</code></pre><p>With PipeReader, process returned memory before AdvanceTo, preserve incomplete frames, impose a maximum frame length and handle EOF and cancellation explicitly. For overlapping matches, choose a separate scanner with a defined occurrence policy. The example is intentionally not a full PipeReader loop.</p><h3>Potential typed adapter</h3><pre tabindex="0"><code>public readonly record struct StreamOffset(ulong Value);
+public readonly record struct PatternId(uint Value);
+public readonly record struct Match(PatternId Pattern,
+                                    StreamOffset Start,
+                                    int Length);</code></pre><p>Use these types to separate byte position, pattern identity and framing state. A bounded stateful KMP implementation would be a reasonable small project only if an actual incremental all-matches use case warrants it. Estimated effort: 1–2 days to benchmark existing span search and SequenceReader; 3–7 engineering days for a narrow typed stateful scanner and regression corpus; 2–4 weeks for pooling, discontinuity policy, fuzzing, cross-platform performance and Native AOT qualification. Estimates are not measured project schedules.</p><p>Native AOT feasibility is favorable for concrete byte-oriented code with no dynamic generation or reflection; the framework APIs are documented but this specific app and third-party package have not been published with AOT. Run a net11.0 project with analyzers and <code>dotnet publish -c Release -r linux-x64 -p:PublishAot=true</code>, resolve warnings and execute the same regression corpus on each target. Native AOT does not imply no heap or hard real time.</p></section>
+<section id="projects"><h2>7. Adoption and applications</h2><p><strong>Verified source integration:</strong> inspected EloqDoc's <a href="https://github.com/eloqdata/eloqdoc/blob/529e577ad27531a21fdb2e8f930fbc7e46790ca5/src/mongo/db/fts/unicode/string.cpp#L261-L284">Unicode substring implementation at commit 529e577</a>. Its substrMatch function normalizes/case-folds input as appropriate, then calls Boost Boyer–Moore; branches account for the historical change in return type. This establishes actual source-level use, not production deployment or measured speedup. No claims about deployed systems are inferred.</p><div class="table"><table><thead><tr><th>Proposed application</th><th>Engineering value</th></tr></thead><tbody><tr><td>VeloSim</td><td>Scan replay traces identically under different I/O batching; record absolute offsets.</td></tr><tr><td>RISCue RTOS</td><td>Fixed prefix table for incremental marker detection; bound work, explicitly report overflow/discontinuity.</td></tr><tr><td>State machines</td><td>Separate search progress from frame acceptance and reset state.</td></tr><tr><td>Historical reconstruction</td><td>Search segmented metadata or image-file records without missing boundary markers.</td></tr><tr><td>Strongly typed .NET</td><td>Distinct stream offset, pattern ID, accepted frame and diagnostic types.</td></tr></tbody></table></div><p>These are proposals, not verified use by the named projects.</p></section>
+<section id="limits"><h2>8. Review and limitations</h2><p>Repository directory inspected before selection: the October 24 ETL entry and December 1 Boost.CircularBuffer entry were present; no dedicated Boost.Algorithm search article was found among the 74 dated filenames. The selection is a different library from yesterday's PolyCollection. The review used primary library documentation, downstream source, Microsoft API pages, NuGet metadata and license source. The laboratory checks exact overlapping offsets against an independent direct-comparison oracle and validates both release and UBSan builds.</p><p>Scope: small two-symbol strings only, nonempty patterns, one split or bytewise partition; not all arbitrary multipart partitions, Unicode, every byte value, long inputs, concurrency, malformed chunk lengths, huge offsets, memory failure, SIMD, timing, ASan, ARM, Windows, newer Boost or managed runtime testing. The demo allocates and copies and is not hardened for untrusted lengths. Production code should check lengths and overflow, impose size limits and define ownership, reset, EOF and discontinuity semantics. Human peer review and browser accessibility audit were not performed; this is a technical investigation, not a qualified library release.</p></section>
+<section id="refs"><h2>9. References</h2><ol><li><a href="https://www.boost.org/doc/libs/1_81_0/libs/algorithm/doc/html/algorithm/Searching.html">Boost search algorithms documentation</a></li><li><a href="https://www.boost.org/doc/libs/latest/libs/algorithm/doc/html/doxygen/classboost_1_1algorithm_1_1boyer__moore.html">Boost Boyer–Moore class API</a></li><li><a href="https://www.boost.org/LICENSE_1_0.txt">Boost Software License</a></li><li><a href="https://xlinux.nist.gov/dads/HTML/boyermoore.html">NIST Boyer–Moore algorithm</a></li><li><a href="https://github.com/eloqdata/eloqdoc/blob/529e577ad27531a21fdb2e8f930fbc7e46790ca5/src/mongo/db/fts/unicode/string.cpp#L261-L284">EloqDoc source at inspected commit</a></li><li><a href="https://en.cppreference.com/cpp/utility/functional/boyer_moore_searcher">C++ standard searcher reference (secondary)</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.memoryextensions.indexof?view=net-11.0">.NET 11 MemoryExtensions.IndexOf</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.sequencereader-1?view=net-10.0">SequenceReader API</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines">System.IO.Pipelines guide</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.io.pipelines.pipereader.advanceto">PipeReader.AdvanceTo API</a></li><li><a href="https://www.nuget.org/packages/AhoCorasick/2.0.279">AhoCorasick NuGet package</a></li><li><a href="https://github.com/mganss/AhoCorasick/blob/master/LICENSE">AhoCorasick source license</a></li><li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Microsoft Native AOT deployment</a></li></ol><p class="muted">Sources consulted January 1, 2027. Version-specific test evidence is separate from current documentation. The article uses no remote scripts, fonts or images.</p></section><footer>Daily Library Deep Dive · 2027-01-01</footer></main></body></html>
